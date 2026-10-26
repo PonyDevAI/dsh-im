@@ -121,6 +121,17 @@
 
   <section class="panel-block">
     <div class="block-head">
+      <span class="block-title">添加账号 · 扫码绑定</span>
+      <span class="block-desc">M3 静态假数据预览：meta.kind 分支（扫码 / 手动 / 双 tab）+ 二维码、倒计时、已扫码、过期、失败。</span>
+    </div>
+    <div class="preview-frame">
+      <div class="preview-label">settings → 添加账号 · QrPanelView</div>
+      <div id="qrPreview"></div>
+    </div>
+  </section>
+
+  <section class="panel-block">
+    <div class="block-head">
       <span class="block-title">主栏 IM 频道</span>
       <span class="block-desc">静态假数据预览（main key im-channels）。</span>
     </div>
@@ -293,7 +304,12 @@
       node.forEach(function (child) { frag.appendChild(renderNode(child)) })
       return frag
     }
-    if (typeof node === 'object' && typeof node.type === 'function') return renderNode(node.type(node.props))
+    if (typeof node === 'object' && typeof node.type === 'function') {
+      var mergedProps = Object.assign({}, node.props || {})
+      var kids = (node.children || []).concat(mergedProps.children == null ? [] : [mergedProps.children])
+      if (kids.length > 0) mergedProps.children = kids.length === 1 ? kids[0] : kids
+      return renderNode(node.type(mergedProps))
+    }
     if (typeof node === 'object' && typeof node.type === 'string') {
       var dom = document.createElement(node.type)
       var props = node.props || {}
@@ -564,6 +580,104 @@
     root.appendChild(settings)
   }
 
+  // 假二维码：本地生成 SVG data URL（只是预览占位，真实二维码由 Host 用 qrcode 渲染 PNG data URL）。
+  function fakeQrImage() {
+    var cell = 10
+    var cells = []
+    var seed = 7
+    function next() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+    function rect(x, y, size, fill) {
+      return "<rect x='" + (x * cell) + "' y='" + (y * cell) + "' width='" + (size * cell) + "' height='" + (size * cell) + "' fill='" + fill + "'/>"
+    }
+    function finder(x, y) {
+      return rect(x, y, 7, '#ffffff') + rect(x + 1, y + 1, 5, '#191f28') + rect(x + 2, y + 2, 3, '#ffffff')
+    }
+    for (var y = 0; y < 21; y += 1) {
+      for (var x = 0; x < 21; x += 1) {
+        var inFinder = (x < 8 && y < 8) || (x > 12 && y < 8) || (x < 8 && y > 12)
+        if (inFinder) continue
+        if (next() > 0.55) cells.push(rect(x, y, 1, '#191f28'))
+      }
+    }
+    var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='" + (21 * cell) + "' height='" + (21 * cell) + "' viewBox='0 0 " + (21 * cell) + " " + (21 * cell) + "'>" +
+      rect(0, 0, 21, '#ffffff') + finder(0, 0) + finder(14, 0) + finder(0, 14) + cells.join('') + '</svg>'
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  }
+  var FAKE_QR = fakeQrImage()
+
+  function qrActions(labels, options) {
+    var row = el('div', 'imc-qr-actions')
+    labels.forEach(function (item) {
+      var button = btn(item[0], item[1])
+      if (options && options.disabledCancel && item[0] === T('action.cancel')) button.disabled = true
+      row.appendChild(button)
+    })
+    return row
+  }
+  function qrCard(phase, caption) {
+    var card = el('div', 'surface')
+    card.appendChild(el('div', 'surface-cap', caption))
+    var panel = el('div', 'imc-qr')
+    panel.setAttribute('data-phase', phase)
+    var showImage = phase === 'waiting' || phase === 'scanned' || phase === 'saving'
+    var box = el('div', 'imc-qrbox' + (showImage ? '' : ' imc-qrbox-empty'))
+    if (showImage) {
+      var image = el('img', 'imc-qr-img')
+      image.src = FAKE_QR
+      image.alt = T('qr.alt', { platform: '飞书' })
+      box.appendChild(image)
+    } else {
+      box.appendChild(el('span', 'imc-qr-placeholder', T('qr.placeholder')))
+    }
+    panel.appendChild(box)
+    if (phase === 'waiting') {
+      panel.appendChild(el('div', 'imc-qr-status', T('qr.hint')))
+      panel.appendChild(el('div', 'imc-qr-timer', T('qr.expiresIn', { time: '1:05' })))
+      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']]))
+    } else if (phase === 'scanned') {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-ok', T('qr.scanned')))
+      panel.appendChild(el('div', 'imc-qr-timer', T('qr.expiresIn', { time: '0:42' })))
+      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']]))
+    } else if (phase === 'saving') {
+      panel.appendChild(el('div', 'imc-qr-status', T('qr.saving')))
+      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']], { disabledCancel: true }))
+    } else if (phase === 'expired') {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-warn', T('qr.expired')))
+      panel.appendChild(el('div', 'imc-qr-reason', T('qr.reason', { reason: 'network' })))
+      panel.appendChild(qrActions([[T('qr.regenerate'), 'primary'], [T('action.cancel'), 'ghost']]))
+    } else {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-error', T('qr.failed')))
+      panel.appendChild(el('div', 'imc-qr-reason', T('qr.reason', { reason: 'unsupported' })))
+      panel.appendChild(qrActions([[T('qr.regenerate'), 'primary'], [T('action.cancel'), 'ghost']]))
+    }
+    card.appendChild(panel)
+    return card
+  }
+  function buildQrPreview() {
+    var root = document.getElementById('qrPreview')
+    root.replaceChildren()
+    var wrap = el('div', 'imc-settings')
+    var tabs = el('div', 'imc-tabs')
+    tabs.setAttribute('role', 'tablist')
+    tabs.setAttribute('aria-label', T('qr.tabsAria'))
+    ;[['qr', T('qr.tabQr')], ['manual', T('qr.tabManual')]].forEach(function (item, index) {
+      var tab = el('button', 'imc-tab' + (index === 0 ? ' imc-tab-on' : ''), item[1])
+      tab.type = 'button'
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('aria-selected', index === 0 ? 'true' : 'false')
+      tabs.appendChild(tab)
+    })
+    wrap.appendChild(tabs)
+    var grid = el('div', 'cols')
+    grid.appendChild(qrCard('waiting', '等待扫码'))
+    grid.appendChild(qrCard('scanned', '已扫码'))
+    grid.appendChild(qrCard('saving', '保存中（禁用取消）'))
+    grid.appendChild(qrCard('expired', '已过期'))
+    grid.appendChild(qrCard('failed', '失败'))
+    wrap.appendChild(grid)
+    root.appendChild(wrap)
+  }
+
   function buildPanelPreview() {
     var root = document.getElementById('panelPreview')
     root.replaceChildren()
@@ -613,6 +727,7 @@
     buildI18n()
     buildIcons()
     buildSettingsPreview()
+    buildQrPreview()
     buildPanelPreview()
     updateStatus()
   }

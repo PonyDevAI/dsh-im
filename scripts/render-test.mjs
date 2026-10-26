@@ -350,6 +350,7 @@ const endpoints = [
   'state', 'account.create', 'account.settings', 'account.label', 'account.receive', 'account.reconnect',
   'account.diagnose', 'account.remove', 'account.approve', 'account.deny', 'defaults.set', 'session.rename',
   'session.remove', 'delivery.retry',
+  'qr.start', 'qr.status', 'qr.cancel',
 ]
 const missingEndpoints = endpoints.filter((endpoint) => source.indexOf("'" + endpoint + "'") === -1)
 check('api-contract 端点覆盖', missingEndpoints.length === 0, JSON.stringify(missingEndpoints))
@@ -407,6 +408,22 @@ if (store && api) {
   check('写请求带 x-dsh-im-client: 1', writeCall.init.headers['x-dsh-im-client'] === '1' &&
     writeBody.endpoint === 'account.label' && writeBody.payload && writeBody.payload.accountId === 'telegram_ab12cd34ef56')
 
+  // qr.* 的写标记：start/cancel 带 x-dsh-im-client，status 是只读不带
+  const qrBefore = http.calls.length
+  try { await api.qrStart({ platform: 'feishu', settings: { model: 'm' } }) } catch (error) { /* 桩返回 state 形状 */ }
+  let qrStartBody = {}
+  try { qrStartBody = JSON.parse(http.calls[http.calls.length - 1].init.body) } catch (error) { qrStartBody = {} }
+  check('qr.start 带写标记且 payload 正确', http.calls[http.calls.length - 1].init.headers['x-dsh-im-client'] === '1' &&
+    qrStartBody.endpoint === 'qr.start' && qrStartBody.payload && qrStartBody.payload.platform === 'feishu')
+  try { await api.qrStatus({ platform: 'feishu' }) } catch (error) { /* noop */ }
+  const qrStatusCall = http.calls[http.calls.length - 1]
+  check('qr.status 是只读请求（无写标记）', qrStatusCall.init.headers['x-dsh-im-client'] === undefined &&
+    JSON.parse(qrStatusCall.init.body).endpoint === 'qr.status')
+  try { await api.qrCancel({ platform: 'feishu' }) } catch (error) { /* noop */ }
+  check('qr.cancel 带写标记', http.calls[http.calls.length - 1].init.headers['x-dsh-im-client'] === '1' &&
+    JSON.parse(http.calls[http.calls.length - 1].init.body).endpoint === 'qr.cancel')
+  check('qr 三次请求均为 POST /im', http.calls.slice(qrBefore).every((call) => call.url === '/im' && call.init.method === 'POST'))
+
   // {ok:false} 转成可展示的脱敏 message
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error: { code: 'denied', message: 'redacted message' } }) })
   let envelopeError = ''
@@ -455,6 +472,347 @@ check('侧栏图标按 size 渲染且不含文字', Boolean(icon20) && icon20.ty
   icon20.props.width === 20 && icon20.props.height === 20 &&
   icon20.children.every((child) => child && child.type === 'path') &&
   Boolean(iconDefault) && iconDefault.props.width === 18)
+
+// ---------------------------------------------------------------- 扫码绑定（M3）
+const testApi = plugin && plugin.__test
+check('bundle 暴露离线测试钩子 __test', Boolean(testApi) &&
+  typeof testApi.createQrSession === 'function' && typeof testApi.QrPanelView === 'function' &&
+  typeof testApi.addAccountModes === 'function' && typeof testApi.buildQrSettings === 'function' &&
+  typeof testApi.formatRemaining === 'function' && Boolean(testApi.components))
+
+function i18nZh(key, vars) {
+  const raw = dict && dict.zh && dict.zh[key] != null ? dict.zh[key] : key
+  if (!vars) return raw
+  return Object.keys(vars).reduce((text, name) => text.split('{' + name + '}').join(String(vars[name])), raw)
+}
+function elementProps(node) {
+  const props = Object.assign({}, node.props || {})
+  if (node.children && node.children.length > 0) {
+    props.children = node.children.length === 1 ? node.children[0] : node.children
+  }
+  return props
+}
+function flattenNodes(node, out) {
+  if (node == null || node === false || node === true) return out
+  if (Array.isArray(node)) {
+    for (const child of node) flattenNodes(child, out)
+    return out
+  }
+  if (typeof node === 'string' || typeof node === 'number') return out
+  if (typeof node !== 'object') return out
+  if (typeof node.type === 'function') {
+    flattenNodes(node.type(elementProps(node)), out)
+    return out
+  }
+  out.push(node)
+  for (const child of node.children || []) flattenNodes(child, out)
+  return out
+}
+function textOf(node) {
+  if (node == null || node === false || node === true) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (typeof node !== 'object') return ''
+  if (typeof node.type === 'function') return textOf(node.type(elementProps(node)))
+  return (node.children || []).map(textOf).join('')
+}
+function findTag(node, tag) {
+  return flattenNodes(node, []).find((child) => child && child.type === tag) || null
+}
+function buttonsOf(node) {
+  return flattenNodes(node, []).filter((child) => child && child.type === 'button')
+}
+function buttonByText(node, text) {
+  return buttonsOf(node).find((button) => textOf(button) === text) || null
+}
+
+if (testApi) {
+  // 平台 kind → 弹窗分支
+  const modesQr = testApi.addAccountModes('qr')
+  const modesBoth = testApi.addAccountModes('qr-or-credentials')
+  const modesManual = testApi.addAccountModes('credentials')
+  check('qr 平台只显示扫码分支', modesQr.hasQr === true && modesQr.hasManual === false &&
+    modesQr.showTabs === false && modesQr.initialTab === 'qr', JSON.stringify(modesQr))
+  check('qr-or-credentials 显示 SegmentedTabs 且默认扫码', modesBoth.hasQr === true && modesBoth.hasManual === true &&
+    modesBoth.showTabs === true && modesBoth.initialTab === 'qr', JSON.stringify(modesBoth))
+  check('credentials 平台保持手动表单', modesManual.hasQr === false && modesManual.hasManual === true &&
+    modesManual.showTabs === false && modesManual.initialTab === 'manual', JSON.stringify(modesManual))
+
+  // qr.start 的 settings 只带契约字段
+  const qrSettings = testApi.buildQrSettings({
+    provider: 'deepseek', model: 'deepseek-chat', cwd: '', permission: 'default',
+    unknown: 'drop-me', sendMode: 'queue',
+    commandPermissions: { dm: { enabled: true }, group: { enabled: false } },
+  })
+  check('qr.start settings 只发送契约字段', qrSettings.provider === 'deepseek' &&
+    qrSettings.model === 'deepseek-chat' && qrSettings.sendMode === 'queue' &&
+    !Object.prototype.hasOwnProperty.call(qrSettings, 'cwd') &&
+    !Object.prototype.hasOwnProperty.call(qrSettings, 'unknown') &&
+    qrSettings.commandPermissions && qrSettings.commandPermissions.group.enabled === false,
+    JSON.stringify(qrSettings))
+  check('倒计时格式 m:ss', testApi.formatRemaining(0) === '0:00' && testApi.formatRemaining(61000) === '1:01' &&
+    testApi.formatRemaining(3599000) === '59:59' && testApi.formatRemaining(Number.NaN) === '0:00')
+
+  // SegmentedTabs 渲染
+  const tabs = testApi.SegmentedTabs({
+    label: i18nZh('qr.tabsAria'),
+    value: 'qr',
+    items: [{ value: 'qr', label: i18nZh('qr.tabQr') }, { value: 'manual', label: i18nZh('qr.tabManual') }],
+  })
+  const tabButtons = buttonsOf(tabs)
+  check('SegmentedTabs 渲染扫码/手动两个 tab', tabButtons.length === 2 &&
+    tabButtons[0].props['aria-selected'] === 'true' && tabButtons[1].props['aria-selected'] === 'false' &&
+    textOf(tabButtons[0]) === i18nZh('qr.tabQr') && textOf(tabButtons[1]) === i18nZh('qr.tabManual'))
+  const tabsDisabled = testApi.SegmentedTabs({ value: 'qr', disabled: true, items: [{ value: 'qr', label: 'a' }, { value: 'manual', label: 'b' }] })
+  check('saving 时 SegmentedTabs 禁用', buttonsOf(tabsDisabled).every((button) => button.props.disabled === true))
+
+  // 扫码面板各状态渲染（纯展示层）
+  const basePairing = { phase: 'waiting', qrImage: 'data:image/png;base64,AAAA', expiresAt: 1700000060000, pollIntervalMs: 2000 }
+  const waiting = testApi.QrPanelView({
+    t: i18nZh,
+    platform: 'feishu',
+    platformLabel: 'Feishu',
+    phase: 'waiting',
+    pairing: basePairing,
+    remainingMs: 65000,
+    onRegenerate() {},
+    onCancel() {},
+  })
+  const qrImg = findTag(waiting, 'img')
+  check('waiting 渲染固定尺寸二维码 <img>', Boolean(qrImg) && qrImg.props.src === basePairing.qrImage &&
+    String(qrImg.props.alt).indexOf('Feishu') >= 0)
+  check('waiting 显示扫码提示与倒计时', textOf(waiting).indexOf(i18nZh('qr.hint')) >= 0 &&
+    textOf(waiting).indexOf(i18nZh('qr.expiresIn', { time: '1:05' })) >= 0)
+  check('waiting 只提供取消按钮', Boolean(buttonByText(waiting, i18nZh('action.cancel'))) &&
+    buttonByText(waiting, i18nZh('action.cancel')).props.disabled === false &&
+    !buttonByText(waiting, i18nZh('qr.regenerate')))
+
+  const scanned = testApi.QrPanelView({ t: i18nZh, phase: 'scanned', pairing: { ...basePairing, phase: 'scanned' }, remainingMs: 30000 })
+  check('scanned 显示手机确认提示', textOf(scanned).indexOf(i18nZh('qr.scanned')) >= 0)
+
+  const saving = testApi.QrPanelView({ t: i18nZh, phase: 'saving', pairing: { ...basePairing, phase: 'saving' }, remainingMs: 0 })
+  const savingCancel = buttonByText(saving, i18nZh('action.cancel'))
+  check('saving 显示保存提示并禁用取消', textOf(saving).indexOf(i18nZh('qr.saving')) >= 0 &&
+    Boolean(savingCancel) && savingCancel.props.disabled === true &&
+    !buttonByText(saving, i18nZh('qr.regenerate')))
+
+  const expired = testApi.QrPanelView({
+    t: i18nZh,
+    phase: 'expired',
+    pairing: { phase: 'expired', error: 'network' },
+    remainingMs: 0,
+    onRegenerate() {},
+    onCancel() {},
+  })
+  check('expired 显示原因与重新生成', textOf(expired).indexOf(i18nZh('qr.expired')) >= 0 &&
+    textOf(expired).indexOf(i18nZh('qr.reason', { reason: 'network' })) >= 0 &&
+    Boolean(buttonByText(expired, i18nZh('qr.regenerate'))))
+
+  const failed = testApi.QrPanelView({ t: i18nZh, phase: 'failed', error: 'unsupported', pairing: { phase: 'failed' }, remainingMs: 0 })
+  check('failed 显示失败原因与重新生成', textOf(failed).indexOf(i18nZh('qr.failed')) >= 0 &&
+    textOf(failed).indexOf(i18nZh('qr.reason', { reason: 'unsupported' })) >= 0 &&
+    Boolean(buttonByText(failed, i18nZh('qr.regenerate'))))
+
+  const starting = testApi.QrPanelView({ t: i18nZh, phase: 'starting', pairing: null, remainingMs: 0 })
+  check('starting 无二维码时显示占位文案', textOf(starting).indexOf(i18nZh('qr.placeholder')) >= 0)
+  const noExpiry = testApi.QrPanelView({
+    t: i18nZh,
+    phase: 'waiting',
+    pairing: { phase: 'waiting', qrImage: 'data:image/png;base64,AAA' },
+    remainingMs: 0,
+  })
+  check('没有 expiresAt 时不误判为过期', textOf(noExpiry).indexOf(i18nZh('qr.hint')) >= 0 &&
+    textOf(noExpiry).indexOf(i18nZh('qr.expired')) === -1)
+
+  // 轮询/倒计时控制器：用假定时器验证 start/poll/success/expired/cleanup/cancel/restart
+  function makeFakeTimers() {
+    let seq = 0
+    const map = new Map()
+    return {
+      setInterval(fn, ms) { const id = ++seq; map.set(id, { fn, ms }); return id },
+      clearInterval(id) { map.delete(id) },
+      list() { return Array.from(map.values()) },
+      count() { return map.size },
+      fire(ms) {
+        for (const [id, entry] of Array.from(map.entries())) {
+          if (entry.ms !== ms || !map.has(id)) continue
+          entry.fn()
+        }
+      },
+    }
+  }
+
+  {
+    const timers = makeFakeTimers()
+    let now = 1700000000000
+    const calls = { start: [], status: 0, cancel: 0 }
+    const qrApi = {
+      qrStart: async (payload) => {
+        calls.start.push(payload)
+        return { pairing: { phase: 'waiting', qrImage: 'data:image/png;base64,AAA', expiresAt: now + 60000, pollIntervalMs: 2000 } }
+      },
+      qrStatus: async () => {
+        calls.status += 1
+        return {
+          pairing: calls.status >= 2
+            ? { phase: 'success', accountId: 'feishu_abc', expiresAt: now + 60000, pollIntervalMs: 2000 }
+            : { phase: 'waiting', qrImage: 'data:image/png;base64,AAA', expiresAt: now + 60000, pollIntervalMs: 2000 },
+        }
+      },
+      qrCancel: async () => { calls.cancel += 1; return { pairing: { phase: 'idle' } } },
+    }
+    const updates = []
+    let successPairing = null
+    const session = testApi.createQrSession({
+      api: qrApi,
+      platform: 'feishu',
+      settings: { model: 'm' },
+      now: () => now,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      onUpdate: (state) => updates.push(state),
+      onSuccess: (pairing) => { successPairing = pairing },
+    })
+    await session.start()
+    await flush()
+    check('qr.start 携带 platform/settings', calls.start.length === 1 && calls.start[0].platform === 'feishu' &&
+      calls.start[0].settings && calls.start[0].settings.model === 'm', JSON.stringify(calls.start[0]))
+    check('start 后同时启动轮询与倒计时', timers.count() === 2 &&
+      timers.list().some((entry) => entry.ms === 2000) && timers.list().some((entry) => entry.ms === 1000),
+      JSON.stringify(timers.list().map((entry) => entry.ms)))
+    check('start 后视图为 waiting 且带倒计时', updates.length > 0 &&
+      updates[updates.length - 1].phase === 'waiting' && updates[updates.length - 1].remainingMs === 60000)
+    now += 1000
+    timers.fire(1000)
+    await flush()
+    check('倒计时每秒递减', updates[updates.length - 1].remainingMs === 59000, String(updates[updates.length - 1].remainingMs))
+    timers.fire(2000)
+    await flush()
+    check('按 pollIntervalMs 轮询 qr.status', calls.status === 1, String(calls.status))
+    timers.fire(2000)
+    await flush()
+    check('success 回调 accountId 并清空所有定时器', Boolean(successPairing) &&
+      successPairing.accountId === 'feishu_abc' && timers.count() === 0, String(timers.count()))
+  }
+
+  {
+    const timers = makeFakeTimers()
+    const now = 1700000000000
+    let statusCalls = 0
+    const qrApi = {
+      qrStart: async () => ({ pairing: { phase: 'waiting', qrImage: 'data:image/png;base64,AAA', expiresAt: now + 5000, pollIntervalMs: 1000 } }),
+      qrStatus: async () => {
+        statusCalls += 1
+        return { pairing: { phase: 'expired', error: 'expired', expiresAt: now - 1, pollIntervalMs: 1000 } }
+      },
+      qrCancel: async () => ({ pairing: { phase: 'idle' } }),
+    }
+    const updates = []
+    const session = testApi.createQrSession({
+      api: qrApi, platform: 'weixin', now: () => now,
+      setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+      onUpdate: (state) => updates.push(state),
+    })
+    await session.start()
+    await flush()
+    check('过期前保持轮询', timers.count() === 2)
+    timers.fire(1000)
+    await flush()
+    check('expired 后停止轮询并保留原因', updates[updates.length - 1].phase === 'expired' &&
+      updates[updates.length - 1].error === 'expired' && timers.count() === 0 && statusCalls === 1,
+      String(statusCalls) + '/' + String(timers.count()))
+  }
+
+  {
+    const timers = makeFakeTimers()
+    let statusCalls = 0
+    let cancelCalls = 0
+    const qrApi = {
+      qrStart: async () => ({ pairing: { phase: 'waiting', expiresAt: Date.now() + 60000, pollIntervalMs: 2000 } }),
+      qrStatus: async () => { statusCalls += 1; return { pairing: { phase: 'waiting' } } },
+      qrCancel: async () => { cancelCalls += 1; return { pairing: { phase: 'idle' } } },
+    }
+    const session = testApi.createQrSession({
+      api: qrApi, platform: 'feishu', now: () => Date.now(),
+      setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+    })
+    await session.start()
+    await flush()
+    const callsAtDispose = statusCalls
+    session.dispose()
+    await flush()
+    check('卸载 dispose 清理定时器并向 Host 取消', timers.count() === 0 && cancelCalls === 1 &&
+      statusCalls === callsAtDispose && statusCalls >= 0, String(cancelCalls))
+  }
+
+  {
+    const timers = makeFakeTimers()
+    let cancelCalls = 0
+    const qrApi = {
+      qrStart: async () => ({ pairing: { phase: 'waiting', expiresAt: Date.now() + 60000, pollIntervalMs: 2000 } }),
+      qrStatus: async () => ({ pairing: { phase: 'waiting' } }),
+      qrCancel: async () => { cancelCalls += 1; return { pairing: { phase: 'idle' } } },
+    }
+    const session = testApi.createQrSession({
+      api: qrApi, platform: 'feishu', now: () => Date.now(),
+      setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+    })
+    await session.start()
+    await flush()
+    await session.cancel()
+    await session.cancel()
+    check('取消按钮只发一次 qr.cancel 且清定时器', cancelCalls === 1 && timers.count() === 0, String(cancelCalls))
+  }
+
+  {
+    const timers = makeFakeTimers()
+    const calls = { start: 0, cancel: 0 }
+    const qrApi = {
+      qrStart: async () => { calls.start += 1; return { pairing: { phase: 'waiting', expiresAt: Date.now() + 60000, pollIntervalMs: 2000 } } },
+      qrStatus: async () => ({ pairing: { phase: 'waiting' } }),
+      qrCancel: async () => { calls.cancel += 1; return { pairing: { phase: 'idle' } } },
+    }
+    const session = testApi.createQrSession({
+      api: qrApi, platform: 'feishu', now: () => Date.now(),
+      setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+    })
+    await session.start()
+    await flush()
+    await session.restart()
+    await flush()
+    check('重新生成 = qr.cancel + 新 qr.start', calls.cancel === 1 && calls.start === 2 && timers.count() === 2,
+      String(calls.cancel) + '/' + String(calls.start) + '/' + String(timers.count()))
+  }
+
+  {
+    const timers = makeFakeTimers()
+    let failNext = true
+    const qrApi = {
+      qrStart: async () => ({ pairing: { phase: 'waiting', expiresAt: Date.now() + 60000, pollIntervalMs: 2000 } }),
+      qrStatus: async () => {
+        if (failNext) { failNext = false; throw new Error('network down') }
+        return { pairing: { phase: 'waiting' } }
+      },
+      qrCancel: async () => ({ pairing: { phase: 'idle' } }),
+    }
+    const updates = []
+    const session = testApi.createQrSession({
+      api: qrApi, platform: 'feishu', now: () => Date.now(),
+      setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+      onUpdate: (state) => updates.push(state),
+    })
+    await session.start()
+    await flush()
+    timers.fire(2000)
+    await flush()
+    check('轮询失败不打断扫码（保留定时器 + 错误）', timers.count() === 2 &&
+      updates[updates.length - 1].error === 'network down', String(timers.count()))
+  }
+
+  const qrKeys = Object.keys((dict && dict.zh) || {}).filter((key) => key.indexOf('qr.') === 0)
+  check('扫码 i18n 键齐全且中英一致', qrKeys.length >= 14 &&
+    qrKeys.every((key) => Object.prototype.hasOwnProperty.call((dict && dict.en) || {}, key)), String(qrKeys.length))
+}
 
 // ---------------------------------------------------------------- 控制台
 const consoleErrors = consoleEvents.filter((event) => event.level === 'error')

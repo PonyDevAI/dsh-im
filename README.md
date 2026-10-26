@@ -7,7 +7,7 @@
 
 一个聊天 = 一个可回看的 DSH 会话。手机上发一句需求，本机 agent 开始执行；要批工具、要选方案、要停任务，都在聊天里回一句即可；回到电脑打开 DSH Web，同一场会话还在。
 
-**M2 已支持 Telegram 与飞书 / Lark**：文字 / 图片 / 文件双向、按钮审批与提问、会话 / 工作区 / 模型命令、文件回传与 `/export`、限流保护；钉钉 / 企业微信 / 微信 / QQ / Discord / Slack 在 roadmap（M3–M4）。
+**M3 已支持 7 个平台**：Telegram、飞书、Lark、钉钉、企业微信、微信 iLink、QQ——文字 / 图片 / 文件双向、按钮审批与提问、会话 / 工作区 / 模型命令、文件回传与 `/export`、限流保护，以及**扫码绑定**（飞书 / Lark / 钉钉 / 企业微信 / 微信）。Discord / Slack 在 roadmap（M4）。
 
 ## 安装
 
@@ -49,15 +49,31 @@ dsh plugin --profile web add link:/path/to/dsh-im
 4. **发布版本**：创建版本并发布（企业内可用），把机器人加进目标群；群里 `@机器人 任务内容`。
 5. **添加账号**：DSH Web → 设置 → **IM** → 飞书 / Lark → 添加账号 → 填 App ID / App Secret。Lark 国际版同样支持（域名自动切换）。
 
-> 飞书适配器依赖可选包 `@larksuiteoapi/node-sdk`（已列在 `optionalDependencies`，正常安装会自动带上）。没有该包时只有飞书 / Lark 卡置灰，Telegram 不受影响。本地 `link:` 安装时依赖不会自动装进插件目录；如遇到「缺少可选依赖」，在插件目录执行 `npm i @larksuiteoapi/node-sdk` 或让 profile 里已有的同名包可被解析。
+> 可选依赖（已列入 `optionalDependencies`，正常安装自动带上；缺失只影响对应平台，其他渠道不受影响）：
+> `@larksuiteoapi/node-sdk`（飞书/Lark）、`dingtalk-stream`（钉钉）、`@wecom/aibot-node-sdk`（企业微信）、`qrcode`（扫码二维码渲染）。
+> 本地 `link:` 安装时依赖不会自动装进插件目录；遇到「缺少可选依赖」时在插件目录执行 `npm i <包名>`，或让 profile 里已有的同名包可被解析。Telegram / 微信 / QQ 运行时零依赖。
+
+## 支持的渠道
+
+| 渠道 | 连接方式 | 接入 | 图片入站 | 文件入站 | 文件出站 | 备注 |
+|---|---|---|---|---|---|---|
+| Telegram | HTTP 长轮询 | 手填 Bot Token | ✅ | ✅ | ✅ | 零依赖 |
+| 飞书 / Lark | WebSocket 长连接 | **扫码** 或手填 App ID / Secret | ✅ | ✅ | ✅ | 官方 SDK（可选依赖） |
+| 钉钉 | Stream 长连接 | **扫码** 或手填 Client ID / Secret | ✅ | ✅ | — | 依赖 `dingtalk-stream`（可选）；文件回传 M4 |
+| 企业微信 | WebSocket 长连接 | **扫码** 或手填 Bot ID / Secret | ✅ | ✅ | — | 依赖 `@wecom/aibot-node-sdk`（可选）；回调型渠道不能等合并窗口；文件回传 M4 |
+| 微信 iLink | HTTP 长轮询 | **仅扫码** | ✅ | ✅ | — | 官方 iLink，零依赖；仅私聊；建议专用小号；默认关闭风险提示 |
+| QQ | 官方 WS 网关 | 手填 AppID / AppSecret | ✅ | ✅ | ✅ | 零依赖；被动回复窗口 5 分钟 |
+| Discord / Slack | — | — | — | — | — | M4 |
+
+扫码入口：**设置 → IM → 平台卡「添加账号」→ 扫码绑定**（微信只有扫码；飞书 / Lark / 钉钉 / 企微 可扫码或手填）。二维码由 Host 本地渲染（可选依赖 `qrcode`），不经任何外部服务；凭据只在 Host 落库，接口不回传。
 
 ## 支持的消息类型
 
 | 类型 | 入站 | 出站 |
 |---|---|---|
 | 文字 / Markdown | ✅（长文按平台上限分片，围栏/表格保结构） | ✅ |
-| 图片 | ✅ Telegram / 飞书（≤10 MB，最多 4 张，与 Chat 同一图片准入） | — |
-| 文件 | ✅ Telegram / 飞书（≤4 个、累计 ≤20 MiB，经 `ctx.fileUploads` 提交） | ✅ 本回合写入或明确 present 的文件（≤32 MiB/个，走 `workspaceFiles` 校验） |
+| 图片 | ✅ 全部 7 个平台（≤10 MB，最多 4 张，与 Chat 同一图片准入） | — |
+| 文件 | ✅ 全部 7 个平台（≤4 个、累计 ≤20 MiB，经 `ctx.fileUploads` 提交；微信仅私聊） | ✅ 本回合写入或明确 present 的文件（≤32 MiB/个，走 `workspaceFiles` 校验） |
 | 会话 ZIP | — | ✅ `/export`（≤32 MiB） |
 
 文件回传规则：只发**本回合内成功写入**或助手明确 `present` 的文件，不从回复正文猜路径；单个文件失败只提示该文件，不阻断正文。
@@ -154,7 +170,7 @@ $DSH_HOME/im/
 | M0（0.1.0） | Telegram 闭环：长轮询、私聊准入、群聊 @、审批/提问、合并窗口、三态投递、设置页与 IM 频道面板 | ✅ |
 | M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 本版 |
 | M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 本版 |
-| M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码接入（微信默认关闭） | 计划 |
+| M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 本版 |
 | M4（0.5.0） | Discord、Slack | 计划 |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。

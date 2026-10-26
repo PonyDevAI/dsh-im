@@ -2,6 +2,38 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.4.0 — 2026-10-26
+
+M3：**国内四渠道 + 扫码绑定**（仍不做真机联调，全部离线验证）。
+
+### 新增
+
+- **钉钉渠道**：`dingtalk-stream` Stream 长连接（可选依赖），text / richText / picture / file 归一化，回复优先走收到的 `sessionWebhook`（拿不到时主动发送兜底），互动卡片按钮，消息表情状态回执，只读 probe。
+- **企业微信渠道**：`@wecom/aibot-node-sdk` WebSocket 长连接（可选依赖），text / mixed / voice / image / file，回调通道 `skipMerge`（不等合并窗口），模板卡片按钮（5 秒更新窗口内），只读 probe。
+- **微信 iLink 渠道**：纯 `fetch` + `crypto`（零依赖，仅官方协议、不逆向个人号），HTTP 长轮询 + `syncBuf` 持久化，文本 / 图片（CDN AES-128-ECB 解密）/ 语音 / 文件，仅私聊、单用户白名单，token 连续失效 3 次要求重扫。
+- **QQ 渠道**：官方 WS 网关（零依赖），access token 提前 5 分钟刷新、op10→op2 identify、心跳与指数退避、C2C / 群 @、引用展开、附件有界下载（≤20 MiB）、markdown 永久降级、被动 `msg_id` 窗口 5 分钟、文件发送。
+- **扫码绑定**：设置页「添加账号」支持扫码（飞书 / Lark / 钉钉 / 企微 / 微信；微信仅扫码）；Host 侧 `PairingHub` + 四个平台 connector，设备码协议全走出站 HTTP，二维码本地渲染（可选依赖 `qrcode`，不经外部服务）；API 新增 `qr.start / qr.status / qr.refresh / qr.cancel`，接口不回传凭据；状态机含 `saving` 阶段禁止取消、过期自动清码、重复 start 幂等。
+- **测试**：新增钉钉 15、企微 25、微信 26、QQ 14、扫码 24；全量 `npm test` **177/177**；渲染断言 92 项。
+
+### 变更
+
+- 渠道注册表：钉钉 / 企业微信 / 微信 / QQ 从「即将支持」改为可用；微信字段补齐（botToken 等）供扫码落库。
+- 版本升到 `0.4.0`；`optionalDependencies` 增加 `dingtalk-stream`、`@wecom/aibot-node-sdk`、`qrcode`。
+- `/im` API 写操作集合增加 `qr.start / qr.refresh / qr.cancel`；客户端 i18n 126 键（新增 15 个 `qr.*`）。
+
+### 安全
+
+- 扫码接口只返回二维码与阶段，**不返回任何凭据**；二维码本地生成，禁止外部服务。
+- 各渠道 token / appSecret / sessionWebhook / AES key / wss 票据全程脱敏；钉钉 sessionWebhook 按聊天保存但不进日志。
+- 微信只走官方 iLink、建议专用小号、设置页明示风险。
+
+### 已知限制
+
+- 未做真机 / 真实开放平台联调（全部假 fetch / 假 SDK 离线验证）。
+- QQ 无按钮 / typing / reaction / 扫码（手填凭据）；微信无群聊、无语义按钮。
+- Discord / Slack 在 M4；扫码目前不含 QQ。
+- 同一 DSH 实例面向一个人（互信小团队群聊可用）；不做多租户、用户级配额与公网入口。
+
 ## 0.3.0 — 2026-10-26
 
 M2：**文件双向 + 导出 + 会话命令 + 限流**（仍不做真机联调，全部离线验证）。
@@ -31,7 +63,8 @@ M2：**文件双向 + 导出 + 会话命令 + 限流**（仍不做真机联调�
 ### 已知限制
 
 - 未做真机 / 真实开放平台联调（全部假 fetch / 假 SDK 离线验证）。
-- 文件入站只在 Telegram / 飞书生效（其余渠道 M3 随渠道补）；不做图片生成/相册聚合、不做流式文件、不做文件预览。
+- 文件出站目前只有 Telegram / 飞书 / QR 支持；钉钉 / 企业微信 / 微信的出站文件在 M4 补（引擎会自动跳过不支持 sendFile 的渠道）。
+- 不做图片生成/相册聚合、不做流式文件、不做文件预览；扫码不含 QQ（QQ 手填凭据）。
 - 扫码接入在 M3；Discord / Slack 在 M4。
 - 同一 DSH 实例面向一个人（互信小团队群聊可用）；不做多租户、用户级配额与公网入口。
 

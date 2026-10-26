@@ -79,6 +79,10 @@ type PlatformView = {
 | `session.rename` | `{ sessionId, title }` | `{ sessions: SessionView[] }` |
 | `session.remove` | `{ sessionId }` | `{ sessions: SessionView[] }` |
 | `delivery.retry` | `{ deliveryId }` | `{ ok: true }` |
+| `qr.start` | `{ platform, settings? }` | `{ pairing: PairingView }` |
+| `qr.status` | `{ platform }` | `{ pairing: PairingView }` |
+| `qr.refresh` | `{ platform }` | `{ pairing: PairingView }` |
+| `qr.cancel` | `{ platform }` | `{ pairing: PairingView }` |
 
 ```ts
 type Settings = {
@@ -102,6 +106,22 @@ type Defaults = Required<Settings> // 服务端保证字段齐全
 - 写操作必须带 `x-dsh-im-client: 1`，否则 403。
 - payload 上限 1 MiB；非 JSON 400。
 - 响应永远不回传 token / appSecret / 平台正文；`configuredKeys` 只回字段名。
+
+## 扫码配对视图（PairingView）
+
+```ts
+type PairingView = {
+  platform: string
+  phase: 'idle' | 'starting' | 'waiting' | 'scanned' | 'saving' | 'success' | 'expired' | 'failed'
+  qrImage?: string      // data:image/png;base64,...（Host 本地渲染，不外链）
+  expiresAt?: number
+  pollIntervalMs?: number
+  error?: string        // 静态原因码/脱敏文案
+  accountId?: string    // 仅 success
+}
+```
+
+状态机与 connector 契约见 [qr-onboarding.md](qr-onboarding.md)。API 永远不返回平台凭据。
 
 ## 状态刷新约定（Client）
 

@@ -323,6 +323,32 @@ await test('API：未认证 401、方法 405、未知端点 404、写操作缺�
   assert.equal(JSON.parse(res5.body).ok, true)
 })
 
+await test('API：qr.* 端点（客户端头 + 委托 manager）', async () => {
+  const calls = []
+  const pairing = { platform: 'feishu', phase: 'waiting', qrImage: 'data:image/png;base64,AAAA', expiresAt: Date.now() + 60_000, pollIntervalMs: 2000 }
+  const manager = {
+    state: () => ({ contractVersion: 1, accounts: [], platforms: [], pending: [], sessions: [], defaults: {} }),
+    startQr: async (platform, settings) => { calls.push({ endpoint: 'start', platform, settings }); return pairing },
+    qrStatus: (platform) => { calls.push({ endpoint: 'status', platform }); return pairing },
+    qrCancel: (platform) => { calls.push({ endpoint: 'cancel', platform }); return { platform, phase: 'idle' } },
+  }
+  const handler = createApiHandler({ manager, connection: { admit: () => ({ peer: {} }) }, log: { warn: () => {} } })
+  const res1 = fakeResponse()
+  await handler(fakeRequest({ body: { endpoint: 'qr.start', payload: { platform: 'feishu' } } }), res1)
+  assert.equal(res1.status, 403, '写端点必须带客户端头')
+  const res2 = fakeResponse()
+  await handler(fakeRequest({ body: { endpoint: 'qr.start', payload: { platform: 'feishu' } }, headers: { 'x-dsh-im-client': '1' } }), res2)
+  assert.equal(res2.status, 200)
+  assert.equal(JSON.parse(res2.body).value.pairing.phase, 'waiting')
+  assert.equal(calls[0].endpoint, 'start')
+  const res3 = fakeResponse()
+  await handler(fakeRequest({ body: { endpoint: 'qr.status', payload: { platform: 'feishu' } } }), res3)
+  assert.equal(res3.status, 200)
+  const res4 = fakeResponse()
+  await handler(fakeRequest({ body: { endpoint: 'qr.cancel', payload: { platform: 'feishu' } }, headers: { 'x-dsh-im-client': '1' } }), res4)
+  assert.equal(JSON.parse(res4.body).value.pairing.phase, 'idle')
+})
+
 console.log('\n[dsh-im smoke] 引擎最小闭环')
 
 function fakeAgentHost (calls, services = {}) {
@@ -650,7 +676,11 @@ await test('渠道元数据：9 平台、telegram 已实现', () => {
   assert.equal(getChannelMeta('telegram').implemented, true)
   assert.equal(getChannelMeta('feishu').implemented, true)
   assert.equal(getChannelMeta('lark').implemented, true)
-  assert.equal(getChannelMeta('dingtalk').implemented, false)
+  assert.equal(getChannelMeta('dingtalk').implemented, true)
+  assert.equal(getChannelMeta('wecom').implemented, true)
+  assert.equal(getChannelMeta('weixin').implemented, true)
+  assert.equal(getChannelMeta('qq').implemented, true)
+  assert.equal(getChannelMeta('discord').implemented, false)
 })
 
 await test('apply()：Host 装配不抛错、注册 /im 路由、可干净卸载', async () => {
