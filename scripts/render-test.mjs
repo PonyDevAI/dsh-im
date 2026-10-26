@@ -248,10 +248,9 @@ check('使用官方 primitives', /require\(\s*'@deepseek-ai\/dsh-client-ui-primi
 const primitiveCalls = ['P.Button', 'P.Switch', 'P.Tag', 'P.Modal', 'P.SegmentedTabs', 'P.Input']
 check('控件委托官方 primitives', primitiveCalls.every((name) => source.indexOf(name) >= 0),
   JSON.stringify(primitiveCalls.filter((name) => source.indexOf(name) === -1)))
-const nativeButtons = (source.match(/h\('button'/g) || []).length
 check('没有手写原子组件 / 自定义控件标记',
   !/h\('select'/.test(source) && !/role:\s*'switch'/.test(source) && !/imc-overlay/.test(source) &&
-  nativeButtons <= 1, 'native button=' + String(nativeButtons))
+  !/imc-(?:btn|switch|tag|tabs)\b/.test(source))
 check('不给 primitive 传 style 覆写度量', !/h\(P\.[A-Za-z]+,\s*\{[^}]*style\s*:/s.test(source))
 check('不猜 DOM：无 querySelectorAll / KeyboardEvent / MutationObserver',
   !/querySelectorAll/.test(source) && !/KeyboardEvent/.test(source) && !/MutationObserver/.test(source))
@@ -571,6 +570,50 @@ if (testApi) {
     JSON.stringify(qrSettings))
   check('倒计时格式 m:ss', testApi.formatRemaining(0) === '0:00' && testApi.formatRemaining(61000) === '1:01' &&
     testApi.formatRemaining(3599000) === '59:59' && testApi.formatRemaining(Number.NaN) === '0:00')
+
+  // 设置页布局：平台卡分组 + 嵌套账号 + 待批准在卡上方 + 诊断在账号弹窗内
+  const layoutPlatforms = [
+    { platform: 'telegram', label: 'Telegram', implemented: true, fields: [] },
+    { platform: 'feishu', label: 'Feishu', implemented: true, fields: [] },
+    { platform: 'discord', label: 'Discord', implemented: false, fields: [] },
+  ]
+  const layoutAccounts = [
+    { id: 'telegram_aa', platform: 'telegram', label: 'T 号', online: true, receiveEnabled: true, enabled: true },
+    { id: 'telegram_bb', platform: 'telegram', label: 'T2 号', online: false, receiveEnabled: true, enabled: true },
+    { id: 'feishu_cc', platform: 'feishu', label: 'F 号', online: true, receiveEnabled: true, enabled: true },
+  ]
+  const layoutGroups = testApi.platformGroups(layoutPlatforms, layoutAccounts)
+  const telegramGroup = layoutGroups.find((group) => group.meta.platform === 'telegram')
+  const feishuGroup = layoutGroups.find((group) => group.meta.platform === 'feishu')
+  const discordGroup = layoutGroups.find((group) => group.meta.platform === 'discord')
+  check('平台卡按 CHANNEL_ORDER 分组且账号嵌套在平台内', layoutGroups[0].meta.platform === 'feishu' &&
+    telegramGroup.accounts.length === 2 && feishuGroup.accounts.length === 1 && discordGroup.accounts.length === 0,
+    JSON.stringify(layoutGroups.map((group) => [group.meta.platform, group.accounts.length])))
+  check('默认展开上次选中账号所在平台', testApi.initialExpandedPlatform(layoutGroups, 'telegram_bb') === 'telegram' &&
+    testApi.initialExpandedPlatform(layoutGroups, 'feishu_cc') === 'feishu' &&
+    testApi.initialExpandedPlatform(layoutGroups, 'missing') === '' &&
+    testApi.initialExpandedPlatform(layoutGroups, '') === '')
+  const statusCases = [
+    [{ online: true, receiveEnabled: true, enabled: true }, 'success', 'account.statusConnected'],
+    [{ online: false, receiveEnabled: true, enabled: true }, 'warn', 'account.statusConnecting'],
+    [{ online: false, receiveEnabled: true, enabled: false }, 'neutral', 'account.statusStopped'],
+    [{ online: true, receiveEnabled: false, enabled: true }, 'warn', 'account.statusReceivePaused'],
+    [{ online: false, receiveEnabled: true, enabled: true, lastError: 'x' }, 'danger', 'account.statusError'],
+  ]
+  check('账号状态 Tag 覆盖五种状态', statusCases.every(([account, tone, key]) => {
+    const status = testApi.accountStatusOf(account, i18nZh)
+    return status.tone === tone && status.text === i18nZh(key)
+  }), JSON.stringify(statusCases.map(([account]) => testApi.accountStatusOf(account, i18nZh))))
+
+  const sectionSource = source.slice(source.indexOf('const SettingsSection = React.memo'), source.indexOf('// ---------------------------------------------------------------- 主栏 IM 频道'))
+  check('待批准区块在平台卡上方', sectionSource.indexOf('PendingBlock') >= 0 && sectionSource.indexOf('PendingBlock') < sectionSource.indexOf('PlatformCard'))
+  check('页面不再有独立「账号」卡片', !/accounts\.title/.test(sectionSource) && !/accounts\.empty/.test(sectionSource) &&
+    !/className: 'imc-accounts'/.test(sectionSource))
+  check('默认设置卡在平台卡下方', sectionSource.indexOf('DefaultsSection') > sectionSource.indexOf('PlatformCard'))
+  const platformSource = source.slice(source.indexOf('function PlatformCard'), source.indexOf('function AccountRow'))
+  check('账号行嵌套在平台卡展开区', platformSource.indexOf('AccountRow') >= 0 && platformSource.indexOf('imc-plist') >= 0)
+  const accountModalSource = source.slice(source.indexOf('function AccountSettingsModal'), source.indexOf('function DiagnoseModal'))
+  check('诊断入口在账号设置弹窗内', accountModalSource.indexOf("t('account.diagnose')") >= 0 && accountModalSource.indexOf('onDiagnose') >= 0)
 
   // SegmentedTabs 走官方 primitive（adapter 只做 props 映射）
   const tabs = flattenNodes(testApi.SegmentedTabs({

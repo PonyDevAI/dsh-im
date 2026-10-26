@@ -212,17 +212,19 @@
   window.__dshImFixture = {
     platforms: [
       { platform: 'telegram', label: 'Telegram', description: 'Telegram 机器人（Bot Token）', implemented: true, fields: [{ key: 'token', label: 'Bot Token', secret: true }], accountCount: 1, onlineCount: 1 },
-      { platform: 'feishu', label: '飞书', description: '飞书自建机器人（App ID / App Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
-      { platform: 'lark', label: 'Lark', description: 'Lark 自建机器人（App ID / App Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
-      { platform: 'dingtalk', label: '钉钉', description: '钉钉机器人（Client ID / Client Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
-      { platform: 'wecom', label: '企业微信', description: '企业微信智能机器人（Bot ID / Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
-      { platform: 'weixin', label: '微信', description: '微信 iLink（仅私聊）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'feishu', implemented: true, label: '飞书', description: '飞书自建机器人（App ID / App Secret）', fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'lark', implemented: true, label: 'Lark', description: 'Lark 自建机器人（App ID / App Secret）', fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'dingtalk', implemented: true, label: '钉钉', description: '钉钉机器人（Client ID / Client Secret）', fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'wecom', implemented: true, label: '企业微信', description: '企业微信智能机器人（Bot ID / Secret）', fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'weixin', implemented: true, label: '微信', description: '微信 iLink（仅私聊）', fields: [], accountCount: 0, onlineCount: 0 },
       { platform: 'qq', label: 'QQ', description: 'QQ 开放平台机器人', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
       { platform: 'discord', label: 'Discord', description: 'Discord 机器人（Bot Token）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
       { platform: 'slack', label: 'Slack', description: 'Slack 应用机器人', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
     ],
     accounts: [
       { id: 'telegram_ab12cd34ef56', platform: 'telegram', label: 'Pony · Telegram', online: true, receiveEnabled: true, enabled: true, status: 'long-poll 已连接', assistant: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'medium' }, cwd: '~/demo/repo', permission: 'default', agentPreset: 'standard', commandPermissions: { dm: { enabled: true }, group: { enabled: true } }, privateAccess: 'approved', sendMode: 'queue' },
+      { id: 'telegram_bb22cc33dd44', platform: 'telegram', label: '运维机器人', online: false, receiveEnabled: true, enabled: true, status: '轮询重连中', assistant: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: '' }, cwd: '~/demo/ops', permission: 'default', agentPreset: 'standard', commandPermissions: { dm: { enabled: true }, group: { enabled: false } }, privateAccess: 'approved', sendMode: 'queue' },
+      { id: 'feishu_ff00aa11bb22', platform: 'feishu', label: '飞书 · 工作号', online: true, receiveEnabled: false, enabled: true, status: '长连接已建立', assistant: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: '' }, cwd: '~/demo/repo', permission: 'default', agentPreset: 'standard', commandPermissions: { dm: { enabled: true }, group: { enabled: true } }, privateAccess: 'approved', sendMode: 'queue' },
     ],
     pending: [
       { accountId: 'telegram_ab12cd34ef56', userId: '123456789', username: 'Pony', time: Date.now() - 60000 },
@@ -513,15 +515,56 @@
     return wrap
   }
   var MARKS = { telegram: 'T', feishu: 'F', lark: 'L', dingtalk: 'K', wecom: 'W', weixin: 'X', qq: 'Q', discord: 'D', slack: 'S' }
-  function platformCard(meta) {
-    var card = el('div', 'imc-pcard' + (meta.implemented ? '' : ' imc-pcard-soon'))
-    card.appendChild(el('div', 'imc-pcard-top', [mark(MARKS[meta.platform] || 'I', 26), el('span', 'imc-pname', meta.label), meta.implemented ? null : tag(T('platforms.soon'), 'neutral')]))
+  function previewAccountsOf(platform) {
+    return (window.__dshImFixture.accounts || []).filter(function (account) { return account.platform === platform })
+  }
+  function previewStatus(account) {
+    if (account.receiveEnabled === false) return [T('account.statusReceivePaused'), 'warn']
+    if (account.online) return [T('account.statusConnected'), 'success']
+    if (account.enabled === false) return [T('account.statusStopped'), 'neutral']
+    return [T('account.statusConnecting'), 'warn']
+  }
+  function accountRow(account, selected) {
+    var status = previewStatus(account)
+    var row = el('div', 'imc-arow' + (selected ? ' imc-selected' : ''))
+    var remark = btn(account.label, 'ghost')
+    remark.className += ' imc-aremark'
+    row.appendChild(remark)
+    row.appendChild(tag(status[0], status[1]))
+    row.appendChild(el('span', 'imc-arow-receive', [el('span', 'imc-inline-label', T('account.receive')), toggleSwitch(account.receiveEnabled === true)]))
+    row.appendChild(el('div', 'imc-arow-actions', [btn(T('account.settings'), 'ghost')]))
+    return row
+  }
+  function platformCard(meta, expanded) {
+    var accounts = previewAccountsOf(meta.platform)
+    var implemented = meta.implemented === true
+    var canExpand = accounts.length > 0
+    var card = el('div', 'imc-pcard' + (implemented ? '' : ' imc-pcard-soon') + (expanded ? ' imc-pcard-open' : ''))
+    card.setAttribute('data-platform', meta.platform)
+    var head = el('div', 'imc-pcard-head')
+    var toggle = el('button', 'imc-phead-toggle', [
+      mark(MARKS[meta.platform] || 'I', 22),
+      el('span', 'imc-pname', meta.label),
+      el('span', 'imc-pcount', T('platform.counts', { n: accounts.length, m: accounts.filter(function (a) { return a.online }).length })),
+      implemented ? null : tag(T('platforms.soon'), 'neutral'),
+      canExpand ? el('span', 'imc-pcaret', expanded ? '▾' : '▸') : null,
+    ])
+    toggle.type = 'button'
+    if (canExpand) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false')
+    toggle.disabled = !canExpand
+    head.appendChild(toggle)
+    if (implemented) head.appendChild(btn(T('platforms.add'), 'ghost'))
+    card.appendChild(head)
     if (meta.description) card.appendChild(el('div', 'imc-pdesc', meta.description))
-    card.appendChild(el('div', 'imc-pmeta', [el('span', null, T('platforms.accounts', { n: meta.accountCount })), meta.accountCount ? el('span', 'imc-dot', '·') : null, meta.accountCount ? el('span', null, T('platforms.online', { n: meta.onlineCount })) : null]))
-    var addButton = btn(T('platforms.add'), meta.implemented ? 'primary' : null)
-    if (!meta.implemented) { addButton.disabled = true; addButton.title = T('platforms.soonHint') }
-    card.appendChild(el('div', 'imc-pcard-foot', [addButton]))
-    if (!meta.implemented) card.appendChild(el('div', 'imc-phint', T('platforms.soonHint')))
+    if (expanded && canExpand) {
+      var list = el('div', 'imc-plist')
+      accounts.forEach(function (account, index) {
+        list.appendChild(accountRow(account, meta.platform === 'telegram' && index === 0))
+      })
+      card.appendChild(list)
+    } else if (implemented && !canExpand) {
+      card.appendChild(el('div', 'imc-pempty', T('platform.noAccounts')))
+    }
     return card
   }
   function buildSettingsPreview() {
@@ -532,55 +575,32 @@
       el('div', 'imc-head-text', [el('div', 'imc-title', T('settings.title')), el('div', 'imc-sub', T('settings.desc'))]),
       el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost')]),
     ]))
-    var platformSection = el('div', 'imc-card')
-    platformSection.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('platforms.title')), el('span', 'imc-card-desc', T('platforms.desc'))]))
-    var grid = el('div', 'imc-grid')
-    ;(window.__dshImFixture.platforms || []).slice(0, 6).forEach(function (meta) { grid.appendChild(platformCard(meta)) })
-    platformSection.appendChild(grid)
-    settings.appendChild(platformSection)
 
-    var accountsCard = el('div', 'imc-card')
-    accountsCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('accounts.title')), el('span', 'imc-card-desc', '')]))
-    var accounts = el('div', 'imc-accounts')
-    ;(window.__dshImFixture.accounts || []).forEach(function (account) {
-      var row = el('div', 'imc-account imc-selected', [
-        mark(MARKS[account.platform] || 'T', 26),
-        el('div', 'imc-rowmain', [
-          el('div', 'imc-rowhead', [el('button', 'imc-labelbtn', account.label), tag(T('account.online'), 'success')]),
-          el('div', 'imc-rowmeta', [
-            el('span', 'imc-ellipsis', T('accounts.assistant', { provider: account.assistant.provider, model: account.assistant.model })),
-            el('span', 'imc-ellipsis imc-mono', T('accounts.cwd', { cwd: account.cwd })),
-            el('span', 'imc-ellipsis', account.status),
-          ]),
-        ]),
-        el('div', 'imc-rowactions', [
-          el('span', 'imc-inline-switch', [el('span', 'imc-inline-label', T('account.receive')), toggleSwitch(true)]),
-          btn(T('account.settings'), 'ghost'),
-          btn(T('account.diagnose'), 'ghost'),
-          btn(T('account.reconnect'), 'ghost'),
-          btn(T('account.remove'), 'ghost'),
-        ]),
-      ])
-      accounts.appendChild(row)
+    // 待批准私聊：平台卡上方，warning 样式
+    if ((window.__dshImFixture.pending || []).length > 0) {
+      var pendingBlock = el('div', 'imc-pendingblock')
+      pendingBlock.setAttribute('role', 'region')
+      pendingBlock.appendChild(el('div', 'imc-pending-head', [tag(T('pending.title'), 'warn'), el('span', 'imc-pending-desc', T('pending.desc'))]))
+      var pendingList = el('div', 'imc-pending-list')
+      window.__dshImFixture.pending.forEach(function (item) {
+        pendingList.appendChild(el('div', 'imc-pending-row', [
+          el('span', 'imc-pending-who', (item.username || item.userId) + ' · Telegram'),
+          btn(T('pending.approve'), 'primary'),
+          btn(T('pending.deny'), 'ghost'),
+        ]))
+      })
+      pendingBlock.appendChild(pendingList)
+      settings.appendChild(pendingBlock)
+    }
+
+    // 平台卡列表（账号嵌套在卡内，telegram 默认展开）
+    var platforms = el('div', 'imc-platforms')
+    ;(window.__dshImFixture.platforms || []).forEach(function (meta) {
+      platforms.appendChild(platformCard(meta, meta.platform === 'telegram'))
     })
-    accountsCard.appendChild(accounts)
-    settings.appendChild(accountsCard)
+    settings.appendChild(platforms)
 
-    var pendingCard = el('div', 'imc-card')
-    pendingCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('pending.title')), el('span', 'imc-card-desc', T('pending.desc'))]))
-    var pendings = el('div', 'imc-pendings')
-    ;(window.__dshImFixture.pending || []).forEach(function (item) {
-      pendings.appendChild(el('div', 'imc-pending', [
-        el('div', 'imc-rowmain', [
-          el('div', 'imc-rowhead', [el('span', 'imc-pending-who', item.username || item.userId)]),
-          el('div', 'imc-rowmeta', [el('span', null, T('pending.from', { who: 'Pony 的 Telegram' }))]),
-        ]),
-        el('div', 'imc-rowactions', [btn(T('pending.approve'), 'primary'), btn(T('pending.deny'), 'ghost')]),
-      ]))
-    })
-    pendingCard.appendChild(pendings)
-    settings.appendChild(pendingCard)
-
+    // 新账号默认设置
     var defaultsCard = el('div', 'imc-card')
     defaultsCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('defaults.title')), el('span', 'imc-card-desc', T('defaults.desc'))]))
     var defaults = window.__dshImFixture.defaults
