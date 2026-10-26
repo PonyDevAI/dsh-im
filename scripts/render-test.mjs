@@ -478,12 +478,18 @@ function callComponent(entry, props) {
 const badgeEntry = rowSlot
 const iconEntry = panelSlot
 const badge = callComponent(badgeEntry, { sessionId: 'im:telegram_ab12cd34ef56:dm:1710000000000:123456' })
-check('会话行徽标对 im: 会话渲染 16px 方块', Boolean(badge) && badge.type === 'span' &&
-  badge.props.className === 'imc-rowmark' && badge.children[0] === 'T')
+const badgeSvg = badge ? findTag(badge, 'svg') : null
+check('会话行徽标对 im: 会话渲染 16px 品牌 Logo', Boolean(badge) && badge.type === 'span' &&
+  badge.props.className === 'imc-rowmark' && Boolean(badgeSvg) && badgeSvg.props.width === 16 && badgeSvg.props.height === 16 &&
+  svgPaths(badgeSvg).length > 0)
 check('会话行徽标对非 im: 会话返回 null', callComponent(badgeEntry, { sessionId: 'regular-session' }) === null &&
   callComponent(badgeEntry, {}) === null && callComponent(badgeEntry, null) === null)
 const otherBadge = callComponent(badgeEntry, { sessionId: 'im:feishu_ff00:group:1710000000000:chat' })
-check('会话行徽标按平台取首字母', Boolean(otherBadge) && otherBadge.children[0] === 'F')
+const otherLogo = otherBadge ? findTag(otherBadge, 'svg') : null
+check('会话行徽标按平台换 Logo（飞书 vs Telegram 不同 path）', Boolean(otherLogo) &&
+  JSON.stringify(svgPaths(otherLogo)) !== JSON.stringify(svgPaths(badgeSvg)))
+const unknownBadge = callComponent(badgeEntry, { sessionId: 'im:unknown_x:dm:1710000000000:chat' })
+check('未知会话平台回退字母标', Boolean(findTag(unknownBadge, 'svg')) === false && textOf(unknownBadge).indexOf('U') >= 0)
 const icon20 = callComponent(iconEntry, { size: 20, active: true })
 const iconDefault = callComponent(iconEntry, {})
 check('侧栏图标按 size 渲染且不含文字', Boolean(icon20) && icon20.type === 'svg' &&
@@ -536,6 +542,9 @@ function textOf(node) {
 }
 function findTag(node, tag) {
   return flattenNodes(node, []).find((child) => child && child.type === tag) || null
+}
+function svgPaths(node) {
+  return flattenNodes(node, []).filter((child) => child && child.type === 'path')
 }
 function buttonsOf(node) {
   return flattenNodes(node, []).filter((child) => child && (child.type === 'button' || child.type === 'prim:Button'))
@@ -630,6 +639,45 @@ if (testApi) {
     sectionSource.indexOf('DefaultsSection') >= 0 && sectionSource.indexOf('defaultsOpen') >= 0)
   check('账号 id 脱敏截断', testApi.maskAccountId('telegram_ab12cd34ef56') === 'telegram_…ef56' &&
     testApi.maskAccountId('short') === 'short')
+
+  // 品牌 Logo：9 平台内联 SVG、尺寸 16/24/26、未知平台字母回退、无 img/外链
+  const brandPlatforms = ['dingtalk', 'feishu', 'lark', 'weixin', 'wecom', 'qq', 'telegram', 'discord', 'slack']
+  const brandKeys = Object.keys(testApi.BRAND_ICONS || {})
+  check('BRAND_ICONS 覆盖 9 个平台', brandKeys.length === 9 &&
+    brandPlatforms.every((platform) => brandKeys.indexOf(platform) >= 0), JSON.stringify(brandKeys))
+  check('BRAND_ICONS 在 #region brand-icons 内且附商标声明', /\/\/ #region brand-icons/.test(source) &&
+    /\/\/ #endregion brand-icons/.test(source) &&
+    /Brand icons adapted from @michengai\/dsh-im-connect \(Apache-2\.0\)/.test(source))
+  const logoResults = brandPlatforms.map((platform) => testApi.PlatformLogo({ platform, size: 24 }))
+  const logoProblem = logoResults.map((node) => {
+    const svg = findTag(node, 'svg')
+    if (!svg) return 'no-svg'
+    if (svg.props.width !== 24 || svg.props.height !== 24) return 'bad-size'
+    if (!svg.props.viewBox) return 'no-viewBox'
+    if (svgPaths(svg).length === 0) return 'bad-shape'
+    return ''
+  }).find(Boolean)
+  check('9 个平台都渲染 <svg> 品牌图形（无字母文本）', !logoProblem, logoProblem || '')
+  check('Logo 尺寸只接受 16/24/26', testApi.PlatformLogo({ platform: 'telegram', size: 16 }).props.style.width === '16px' &&
+    testApi.PlatformLogo({ platform: 'telegram', size: 26 }).props.style.width === '26px' &&
+    testApi.PlatformLogo({ platform: 'telegram', size: 20 }).props.style.width === '24px')
+  const wecomCompact = findTag(testApi.PlatformLogo({ platform: 'wecom', size: 16, compact: true }), 'svg')
+  const wecomBig = findTag(testApi.PlatformLogo({ platform: 'wecom', size: 26 }), 'svg')
+  const discordCompact = findTag(testApi.PlatformLogo({ platform: 'discord', size: 16, compact: true }), 'svg')
+  check('wecom / discord 16px 使用 compact viewBox', Boolean(wecomCompact) && Boolean(discordCompact) &&
+    wecomCompact.props.viewBox !== wecomBig.props.viewBox && svgPaths(wecomCompact).length === svgPaths(wecomBig).length - 1,
+  String(wecomCompact && wecomCompact.props.viewBox) + ' vs ' + String(wecomBig && wecomBig.props.viewBox) + ' paths ' + String(svgPaths(wecomCompact).length) + '/' + String(svgPaths(wecomBig).length))
+  const unknownLogo = testApi.PlatformLogo({ platform: 'myspace', size: 16 })
+  check('未知平台回退字母标（无品牌色）', unknownLogo.type === 'span' &&
+    String(unknownLogo.props.className).indexOf('imc-logo-fallback') >= 0 && textOf(unknownLogo) === 'M')
+  check('品牌图标不使用 <img> / 外链 URL', !/h\('img'/.test(source.slice(source.indexOf('#region brand-icons'), source.indexOf('#endregion brand-icons'))) &&
+    !/https?:\/\//.test(source.slice(source.indexOf('#region brand-icons'), source.indexOf('#endregion brand-icons'))))
+  const panelSource = source.slice(source.indexOf('const ChannelsPanel'), source.indexOf('// ---------------------------------------------------------------- 侧栏图标'))
+  check('频道面板分组头 / 平台行 / inspector 标题 / 添加弹窗都换用 PlatformLogo',
+    /PlatformLogo/.test(source.slice(source.indexOf('function PlatformCard'), source.indexOf('function AccountRow'))) &&
+    /PlatformLogo/.test(source.slice(source.indexOf('function AccountInspector'), source.indexOf('const SettingsSection'))) &&
+    /PlatformLogo/.test(source.slice(source.indexOf('function AddAccountModal'), source.indexOf('function toSettings'))) &&
+    /PlatformLogo/.test(panelSource))
 
   // SegmentedTabs 走官方 primitive（adapter 只做 props 映射）
   const tabs = flattenNodes(testApi.SegmentedTabs({

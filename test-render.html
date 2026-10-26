@@ -310,6 +310,7 @@
   if (definition && typeof definition.factory === 'function') {
     try {
       var plugin = definition.factory(requireStub)
+      window.__dshImPlugin = plugin
       if (plugin && typeof plugin.apply === 'function') plugin.apply(ctx)
       styleInjected = document.getElementById('dsh-im-style') != null
     } catch (error) {
@@ -337,7 +338,10 @@
       return renderNode(node.type(mergedProps))
     }
     if (typeof node === 'object' && typeof node.type === 'string') {
-      var dom = document.createElement(node.type)
+      var SVG_TAGS = { svg: 1, path: 1, g: 1, circle: 1, rect: 1, line: 1, polyline: 1, polygon: 1, defs: 1, clipPath: 1 }
+      var dom = SVG_TAGS[node.type]
+        ? document.createElementNS('http://www.w3.org/2000/svg', node.type)
+        : document.createElement(node.type)
       var props = node.props || {}
       Object.keys(props).forEach(function (key) {
         var value = props[key]
@@ -515,6 +519,15 @@
     return wrap
   }
   var MARKS = { telegram: 'T', feishu: 'F', lark: 'L', dingtalk: 'K', wecom: 'W', weixin: 'X', qq: 'Q', discord: 'D', slack: 'S' }
+  // 真实品牌 Logo 来自 lib/client.js 的 PlatformLogo（纯组件），预览页直接调用渲染。
+  function brand(platform, size, compact) {
+    var plugin = window.__dshImPlugin
+    var Logo = plugin && plugin.__test && plugin.__test.PlatformLogo
+    if (typeof Logo === 'function') {
+      try { return renderNode(Logo({ platform: platform, size: size, compact: compact === true })) } catch (error) { /* fallback */ }
+    }
+    return el('span', 'imc-logo-fallback', String(platform || '?').slice(0, 1).toUpperCase())
+  }
   function previewAccountsOf(platform) {
     return (window.__dshImFixture.accounts || []).filter(function (account) { return account.platform === platform })
   }
@@ -550,7 +563,7 @@
     card.setAttribute('data-platform', meta.platform)
     var head = el('div', 'imc-phead')
     var toggle = el('button', 'imc-phead-toggle', [
-      mark(MARKS[meta.platform] || 'I', 18),
+      brand(meta.platform, 24, true),
       el('span', 'imc-pname', meta.label),
       el('span', 'imc-pcount', T('platform.counts', { n: accounts.length, m: accounts.filter(function (a) { return a.online }).length })),
       implemented ? null : tag(T('platforms.soon'), 'neutral'),
@@ -780,7 +793,7 @@
       host.appendChild(el('div', 'imc-pgroup-head', [el('span', 'imc-pgroup-name', platform === 'feishu' ? '飞书' : 'Telegram'), el('span', 'imc-pgroup-count', T('panel.groupCount', { n: group.length }))]))
       group.forEach(function (session) {
         var row = el('button', 'imc-srow', [
-          el('span', 'imc-rowmark', MARKS[platform] || 'I'),
+          el('span', 'imc-rowmark', brand(platform, 16, true)),
           el('span', 'imc-srow-main', [
             el('span', 'imc-srow-title', session.title || session.chatId),
             el('span', 'imc-srow-meta', (session.kind === 'group' ? T('kind.group') : T('kind.dm')) + ' · ' + T('time.daysAgo', { n: 1 })),

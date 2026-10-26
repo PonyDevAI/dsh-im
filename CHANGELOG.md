@@ -2,6 +2,21 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.6.4 — 2026-10-26
+
+设置页平台标识换成真实品牌 Logo。
+
+### 变更
+
+- **平台 Logo**：`lib/client.js` 内联 9 个平台的品牌 SVG（Telegram / 飞书 / Lark / 钉钉 / 企业微信 / 微信 / QQ / Discord / Slack），替换原字母徽标；`PlatformLogo` 尺寸限定 16 / 24 / 26（越界回退 24），wecom / discord 16px 用 compact viewBox，未知平台回退中性字母标；无外链图片与网络请求。
+- Logo 使用点：左栏平台行、右栏 inspector 标题、添加账号弹窗、侧栏会话行徽标、IM 频道分组头；删除原字母徽标彩色底样式。
+- 来源与合规：图标路径取自 `@michengai/dsh-im-connect`（Apache-2.0）的 `BrandMark`，集中放在 `#region brand-icons` 并附来源/商标声明；README 新增「品牌图标与商标」一节，AGENTS 补对应 UI 规则。
+- `scripts/check-ui.mjs`：品牌色只在 `#region brand-icons` 内放行。
+
+### 测试
+
+- `render-test.mjs` 111 → **120 项断言**（9 平台 SVG、无 img/http、尺寸白名单、compact viewBox、region 与商标声明、五处使用点）；`npm test` 263/263；`npm run check` 全绿。
+
 ## 0.6.3 — 2026-10-26
 
 设置页对齐 im-connect 布局 + 二维码不再依赖可选包。

@@ -79,8 +79,13 @@ for (let i = 0; i < lines.length; i++) {
 
 // ---------------------------------------------------------------- 3. 裸色值必须在 var(--dsw-*/--ds-*) fallback 内
 // 允许区间：每个 var(--dsw-…)/var(--ds-…) 从 "var(" 到它匹配的 ")"；fallback 里的 rgb()/hex 都算合法。
+// 另允许品牌图标区（// #region brand-icons … // #endregion brand-icons）内的 SVG 品牌色：
+// 品牌色不是 DSH 设计 token，只允许集中在该 region 内一次声明。
 const allowedRanges = []
 for (const match of source.matchAll(/var\(\s*--ds(?:w)?-[^)]*\)/g)) {
+  allowedRanges.push([match.index, match.index + match[0].length])
+}
+for (const match of source.matchAll(/\/\/\s*#region brand-icons[\s\S]*?\/\/\s*#endregion brand-icons/g)) {
   allowedRanges.push([match.index, match.index + match[0].length])
 }
 const colorRe = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g

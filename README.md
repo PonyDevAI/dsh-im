@@ -240,6 +240,14 @@ scripts/           门禁与离线测试（check-i18n / check-privacy / check-sh
 docs/              DESIGN、api-contract、qr-onboarding、9 渠道文档、architecture-surfaces、research/、screenshots/
 ```
 
+## 品牌图标与商标
+
+界面里的平台标识使用各自品牌的官方 SVG 图形，用于标明「本插件连接的是哪个平台」：
+
+- 图标路径取自 [`@michengai/dsh-im-connect`](https://github.com/MichengAI/dsh-im-connect)（Apache-2.0）的 `BrandMark` 定义，按 Apache-2.0 使用；
+- 平台名称与 Logo 的商标权归各自所有者（Telegram、飞书 / Lark、钉钉、企业微信、微信、QQ、Discord、Slack）；
+- 本插件与这些公司无隶属或官方合作关系，图标仅用于识别集成对象。
+
 ## License
 
-MIT
+MIT（代码）；第三方品牌图标见上节。
