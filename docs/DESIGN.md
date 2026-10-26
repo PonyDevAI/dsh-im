@@ -20,7 +20,7 @@
 | 渠道范围 | **与 im-connect 对齐的 9 个平台**（飞书 / Lark、钉钉、企业微信、微信、QQ、Telegram、Discord、Slack）；渠道分三批交付（落在 M0–M1 / M3 / M4）：Telegram+飞书 → 国内四家 → Discord/Slack |
 | 技术骨架 | 对齐 `dsh-phone` / `dsh-system-hud`：plain ESM、**无构建**、核心零运行时依赖、手写 client bundle、i18n zh/en、隐私/截图/i18n 门禁 |
 | 渠道依赖 | 核心零依赖；渠道 SDK 按平台**懒加载 + 可选依赖**（飞书唯一重依赖 `@larksuiteoapi/node-sdk`，约 29 MB） |
-| UI | 三处原生位置：`settings.section`（设置 → IM）、`sidebar.panellist` + `main`（独立「IM 频道」主面板）、`sidebar.session.row.leading`（会话行 IM 标识） |
+| UI | 三处原生位置：`settings.section`（设置 → IM 频道）、`sidebar.panellist` + `main`（独立「IM 频道」主面板）、`sidebar.session.row.leading`（会话行 IM 标识） |
 | 会话标识 | `im:<accountId>:<dm|group>:<13 位时间戳>:<chatId>` 前缀；DSH 会话头不写 `origin=im`，靠前缀区分（im-connect 同款） |
 | 首版安全默认 | 私聊默认仅已批准用户；群聊必须 @；工具审批只认任务发起者；命令权限**对齐 im-connect**（dm/group 两个开关，缺省都开，命令集见 §7.2） |
 | 分期不做 | M0–M1 不做扫码/流式卡片/文件；M2 补文件、补发、菜单；M3 起补国内四家 + 扫码；M4 补 Discord/Slack。**永远不做**：插件自更新、多租户、公网 webhook、逆向个人号 |
@@ -146,7 +146,7 @@
 
 **可选增强**：若检测到 `sidebar.channels` 存在（装了 Codex UI），再注册一个频道 rail 作为兼容；`ctx.slots.inject` 在槽未声明时不会执行、也不报错，天然安全。**不把它作为依赖。**
 
-### 4.2 设置 → IM
+### 4.2 设置 → IM 频道
 
 ```
 设置

@@ -36,7 +36,7 @@ dsh plugin --profile web add link:/path/to/dsh-im
 1. **建 Bot**：Telegram 里找 [@BotFather](https://t.me/BotFather) → 发 `/newbot` → 按提示起名字和用户名 → 拿到 **Bot Token**（形如 `123456789:AAH...`，只显示一次，注意保存）。
 2. **确认没有 webhook**：本插件用 HTTP 长轮询收消息，配了 webhook 的 bot 会收不到更新，适配器会拒绝启动。打开 `https://api.telegram.org/bot<token>/deleteWebhook`（把 `<token>` 换成你的 Bot Token）确认已删除。
 3. **添加账号**：DSH Web → 设置 → **IM** → Telegram → 添加账号 → 粘贴 Bot Token → 保存。凭据只存在本机 Host（宿主凭据服务，或 0600 权限的兜底文件），浏览器不回显明文。
-4. **批准私聊**：在 Telegram 里私聊你的 bot 发一句话（或 `/id`）。私聊默认「仅已批准用户」可用，首次消息会收到「已申请访问」，在 设置 → IM → **待批准私聊** 里点「批准」。
+4. **批准私聊**：在 Telegram 里私聊你的 bot 发一句话（或 `/id`）。私聊默认「仅已批准用户」可用，首次消息会收到「已申请访问」，在 设置 → IM 频道 → **待批准私聊** 里点「批准」。
 5. **群聊**：把 bot 拉进群，`@你的bot 任务内容` 即可下任务（群聊**必须 @**，回复 bot 的消息也算）。群内任何人都能下任务，但审批/提问答复只认该任务发起者。
 
 不需要公网入口、不需要 webhook：所有渠道都走**出站长连接**。
@@ -66,7 +66,7 @@ dsh plugin --profile web add link:/path/to/dsh-im
 | Discord | Gateway WS v10 | 手填 Bot Token | ✅ | ✅ | ✅ | 零依赖；需开 Message Content Intent；频道需 @bot，自建 thread 内免 @ |
 | Slack | Socket Mode | 手填 Bot Token + App Token | ✅ | ✅ | ✅ | 零依赖；频道被 @ 后在线程里回复；需配置 scopes 与事件订阅 |
 
-扫码入口：**设置 → IM → 平台卡「添加账号」→ 扫码绑定**（微信只有扫码；飞书 / Lark / 钉钉 / 企微 可扫码或手填）。二维码由 Host 本地渲染（可选依赖 `qrcode`），不经任何外部服务；凭据只在 Host 落库，接口不回传。
+扫码入口：**设置 → IM 频道 → 平台卡「添加账号」→ 扫码绑定**（微信只有扫码；飞书 / Lark / 钉钉 / 企微 可扫码或手填）。二维码由 Host 本地渲染（可选依赖 `qrcode`），不经任何外部服务；凭据只在 Host 落库，接口不回传。
 
 ## 支持的消息类型
 
@@ -162,7 +162,7 @@ $DSH_HOME/im/
         dailyInjectCap: 300     # 每账号每日注入 agent 上限
 ```
 
-模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 里按账号配置；Host 是唯一真相源。
+模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 频道 里按账号配置；Host 是唯一真相源。
 
 ## Roadmap
 

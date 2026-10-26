@@ -2,6 +2,15 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.7.1 — 2026-10-26
+
+设置页名称改为「IM 频道」。
+
+### 变更
+
+- 设置导航项与设置页标题由「IM」改为「IM 频道」（en: `IM channels`），与主面板名称一致；相关提示文案（如「请到 设置 → IM 频道 管理账号」）与 README / AGENTS / DESIGN 文档同步。
+- i18n 仍 131 键 zh/en 一致；render-test 141 项断言通过。
+
 ## 0.7.0 — 2026-10-26
 
 设置页最终对齐 PonyDev 其他插件与 im-connect（头部动作 / 下拉 / 空态）。
