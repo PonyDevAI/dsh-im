@@ -101,6 +101,15 @@
   .bind-modal-close{margin-left:auto;appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);
     width:28px;height:28px;border-radius:999px;font-size:16px;cursor:pointer}
   .bind-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .update-modal{width:520px}
+  .update-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:8px}
+  .update-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+  .update-status{font-size:13px;margin:4px 0 8px}
+  .update-status-new{color:var(--dsw-alias-state-business-primary)}
+  .update-status-ok{color:var(--dsw-alias-state-success-primary)}
+  .update-cmd{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-layer-2);margin-top:8px}
+  .update-cmd code{font-size:12px;overflow-wrap:anywhere}
+  .update-copy{display:flex;justify-content:flex-end}
   .bind-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
   .imc-bind-field input,.imc-bind-field select{height:36px;padding:0 12px;font-size:13px;border-radius:8px;box-sizing:border-box;
     border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit}
@@ -141,6 +150,14 @@
       <div class="iconrow" id="iconRow"></div>
     </div>
     <div class="errlist" id="errList"></div>
+  </section>
+
+  <section class="panel-block" id="updateViewSection" hidden>
+    <div class="block-head">
+      <span class="block-title">更新弹窗 · 对照视图</span>
+      <span class="block-desc" id="updateViewNote">hash: #view=update&amp;state=available|latest</span>
+    </div>
+    <div class="bind-stage" id="updateView"></div>
   </section>
 
   <section class="panel-block" id="bindViewSection" hidden>
@@ -229,6 +246,16 @@
 
   // 离线 fixture：状态只用于预览页自己的静态假数据；插件保持零网络请求。
   window.__dshImFixture = {
+    version: '0.6.5',
+    catalog: {
+      providers: [
+        { id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' }] },
+        { id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-5', name: 'GPT-5' }] },
+      ],
+      workspaces: [{ path: '~/demo/repo', title: 'Demo Repo' }, { path: '~/demo/ops', title: '' }],
+      permissions: [{ value: 'default', name: '默认' }, { value: 'plan', name: '只读计划模式' }],
+      agentPresets: [{ id: 'standard', name: 'Standard' }, { id: 'fast', name: 'Fast' }],
+    },
     platforms: [
       { platform: 'telegram', label: 'Telegram', description: 'Telegram 机器人（Bot Token）', implemented: true, fields: [{ key: 'token', label: 'Bot Token', secret: true }], accountCount: 1, onlineCount: 1 },
       { platform: 'feishu', implemented: true, label: '飞书', description: '飞书自建机器人（App ID / App Secret）', fields: [], accountCount: 0, onlineCount: 0 },
@@ -654,7 +681,12 @@
     var settings = el('div', 'imc-settings')
     settings.appendChild(el('div', 'imc-head', [
       el('div', 'imc-head-text', [el('div', 'imc-title', T('settings.title')), el('div', 'imc-sub', T('settings.desc'))]),
-      el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost')]),
+      el('div', 'imc-head-actions', [
+        el('span', 'imc-version', 'v' + window.__dshImFixture.version),
+        btn(T('action.github'), 'outline'),
+        btn(T('action.issues'), 'outline'),
+        btn(T('action.checkUpdate'), 'outline'),
+      ]),
     ]))
 
     // 待批准私聊：两栏上方 warning 区块
@@ -768,35 +800,74 @@
     wrap.appendChild(input)
     return wrap
   }
+  function bindSelectOptions(options, value) {
+    var select = el('select')
+    ;(options || []).forEach(function (option) {
+      var node = el('option', null, option[1])
+      node.value = option[0]
+      if (option[0] === value) node.selected = true
+      select.appendChild(node)
+    })
+    return select
+  }
   function bindSettingsPreview() {
     var grid = el('div', 'imc-bind-settings')
+    var catalog = window.__dshImFixture.catalog || { providers: [], workspaces: [], permissions: [], agentPresets: [] }
     var defaults = window.__dshImFixture.defaults
-    grid.appendChild(bindField(T('field.cwd'), defaults.cwd, T('placeholder.cwd')))
-    grid.appendChild(bindField(T('field.model'), defaults.model, T('placeholder.model')))
-    grid.appendChild(bindField(T('field.permission'), defaults.permission, T('placeholder.permission')))
-    grid.appendChild(bindField(T('field.agentPreset'), defaults.agentPreset, T('placeholder.agentPreset')))
-    var access = el('label', 'imc-bind-field')
-    access.appendChild(el('span', 'imc-flabel', T('defaults.privateAccess')))
-    var accessSelect = el('select')
-    ;[['approved', T('option.accessApproved')], ['all', T('option.accessAll')]].forEach(function (item) {
-      var option = el('option', null, item[1])
-      option.value = item[0]
-      accessSelect.appendChild(option)
+    function field(label, select) {
+      var wrap = el('label', 'imc-bind-field')
+      wrap.appendChild(el('span', 'imc-flabel', label))
+      wrap.appendChild(select)
+      return wrap
+    }
+    var workspaceOptions = [['', T('option.default')]]
+    ;(catalog.workspaces || []).forEach(function (item) { workspaceOptions.push([item.path, item.title || item.path]) })
+    grid.appendChild(field(T('field.cwd'), bindSelectOptions(workspaceOptions, defaults.cwd)))
+    var modelOptions = [['', T('option.default')]]
+    ;(catalog.providers || []).forEach(function (provider) {
+      ;(provider.models || []).forEach(function (model) { modelOptions.push([provider.id + '::' + model.id, provider.name + ' / ' + model.name]) })
     })
-    access.appendChild(accessSelect)
-    grid.appendChild(access)
-    var send = el('label', 'imc-bind-field')
-    send.appendChild(el('span', 'imc-flabel', T('defaults.sendMode')))
-    var sendSelect = el('select')
-    var sendOption = el('option', null, T('option.sendQueue'))
-    sendSelect.appendChild(sendOption)
-    send.appendChild(sendSelect)
-    grid.appendChild(send)
+    grid.appendChild(field(T('field.model'), bindSelectOptions(modelOptions, defaults.provider + '::' + defaults.model)))
+    var permissionOptions = [['', T('option.default')]]
+    ;(catalog.permissions || []).forEach(function (item) { permissionOptions.push([item.value, item.name]) })
+    grid.appendChild(field(T('field.permission'), bindSelectOptions(permissionOptions, defaults.permission)))
+    var presetOptions = [['', T('option.default')]]
+    ;(catalog.agentPresets || []).forEach(function (item) { presetOptions.push([item.id, item.name]) })
+    grid.appendChild(field(T('field.agentPreset'), bindSelectOptions(presetOptions, defaults.agentPreset)))
+    grid.appendChild(field(T('defaults.privateAccess'), bindSelectOptions([['approved', T('option.accessApproved')], ['all', T('option.accessAll')]], defaults.privateAccess)))
+    grid.appendChild(field(T('defaults.sendMode'), bindSelectOptions([['queue', T('option.sendQueue')], ['steer', T('option.sendSteer')]], defaults.sendMode)))
     grid.appendChild(el('div', 'imc-bind-cmd', [
       el('span', 'imc-bind-cmd-item', [el('span', 'imc-inline-label', T('defaults.commandDm')), toggleSwitch(true)]),
       el('span', 'imc-bind-cmd-item', [el('span', 'imc-inline-label', T('defaults.commandGroup')), toggleSwitch(true)]),
     ]))
     return grid
+  }
+  function buildUpdateView(state) {
+    var root = document.getElementById('updateView')
+    root.replaceChildren()
+    var modal = el('div', 'bind-modal update-modal')
+    var head = el('div', 'bind-modal-head', [el('span', null, T('update.title'))])
+    var close = el('button', 'bind-modal-close', '×')
+    close.type = 'button'
+    head.appendChild(close)
+    modal.appendChild(head)
+    var current = window.__dshImFixture.version
+    var latest = state === 'latest' ? current : '0.6.6'
+    modal.appendChild(el('div', 'update-row', [el('span', 'imc-flabel', T('update.current')), el('span', 'update-value', 'v' + current)]))
+    modal.appendChild(el('div', 'update-row', [el('span', 'imc-flabel', T('update.latest')), el('span', 'update-value', 'v' + latest)]))
+    modal.appendChild(el('div', 'update-status ' + (state === 'latest' ? 'update-status-ok' : 'update-status-new'),
+      state === 'latest' ? T('update.statusLatest') : T('update.statusAvailable', { version: latest })))
+    modal.appendChild(el('div', 'imc-modal-desc', T('update.noAutoUpdate')))
+    modal.appendChild(el('div', 'update-cmd', [
+      el('span', 'imc-flabel', T('update.command')),
+      el('code', null, 'dsh plugin --profile <你的 profile> add @ponydev/dsh-im@latest'),
+      el('div', 'update-copy', [btn(T('action.copy'), 'outline')]),
+    ]))
+    var actions = el('div', 'bind-modal-actions')
+    actions.appendChild(btn(T('update.recheck'), 'outline'))
+    actions.appendChild(btn(T('action.close'), 'primary'))
+    modal.appendChild(actions)
+    root.appendChild(modal)
   }
   function bindTabsPreview(active) {
     var wrap = el('div', 'imc-bind-tabs')
@@ -910,20 +981,29 @@
     document.getElementById('langBtn').textContent = currentLang() === 'zh' ? 'English' : '中文'
     var query = window.__dshImQuery || {}
     var bindView = query.view === 'bind-qr' ? 'qr' : (query.view === 'bind-manual' ? 'manual' : '')
+    var updateView = query.view === 'update'
+    var focused = Boolean(bindView) || updateView
     var sections = Array.prototype.slice.call(document.querySelectorAll('main > section'))
-    sections.forEach(function (section) { section.hidden = Boolean(bindView) && section.id !== 'bindViewSection' })
+    sections.forEach(function (section) {
+      section.hidden = focused && section.id !== 'bindViewSection' && section.id !== 'updateViewSection'
+    })
     var bindSection = document.getElementById('bindViewSection')
     if (bindSection) bindSection.hidden = !bindView
-    if (!bindView) {
+    var updateSection = document.getElementById('updateViewSection')
+    if (updateSection) updateSection.hidden = !updateView
+    if (!focused) {
       buildSlotsTable()
       buildI18n()
       buildIcons()
       buildSettingsPreview()
       buildQrPreview()
       buildPanelPreview()
-    } else {
+    } else if (bindView) {
       document.getElementById('bindViewNote').textContent = '#view=' + query.view + (query.phase ? ' & phase=' + query.phase : '')
       buildBindView(bindView, query.phase || 'waiting')
+    } else {
+      document.getElementById('updateViewNote').textContent = '#view=update & state=' + (query.state || 'available')
+      buildUpdateView(query.state === 'latest' ? 'latest' : 'available')
     }
     updateStatus()
   }

@@ -22,6 +22,7 @@ import { ImEngine } from '../lib/engine/engine.js'
 import { createApiHandler } from '../lib/api.js'
 import { DeliveryRejected } from '../lib/channels/contract.js'
 import { getChannelMeta, listChannelMeta } from '../lib/channels/registry.js'
+import { compareVersions, isNewer, checkForUpdate, resetUpdateCache } from '../lib/update-check.js'
 
 let passed = 0
 const failures = []
@@ -271,6 +272,34 @@ await test('DeliveryJournal + Deliverer：明确拒收 → rejected；未知错�
   assert.equal(unknownCalls, 1, '送达未知绝不能自动重试')
 })
 
+await test('版本比较：预发布 < 正式，patch/minor/major 正确', () => {
+  assert.equal(compareVersions('0.6.5', '0.6.4'), 1)
+  assert.equal(compareVersions('0.6.4', '0.6.5'), -1)
+  assert.equal(compareVersions('1.0.0', '0.9.9'), 1)
+  assert.equal(compareVersions('0.6.0-rc.1', '0.6.0'), -1)
+  assert.equal(compareVersions('0.6.0', '0.6.0-rc.2'), 1)
+  assert.equal(compareVersions('v0.6.5', '0.6.5'), 0)
+  assert.equal(isNewer('0.6.6', '0.6.5'), true)
+  assert.equal(isNewer('0.6.5', '0.6.5'), false)
+})
+
+await test('检查更新：registry 可用/404/网络失败三种结果都不抛', async () => {
+  resetUpdateCache()
+  const ok = await checkForUpdate({ force: true, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ version: '9.9.9' }) }) })
+  assert.equal(ok.latest, '9.9.9')
+  assert.equal(ok.updateAvailable, true)
+  assert.equal(ok.error, undefined)
+  resetUpdateCache()
+  const missing = await checkForUpdate({ force: true, fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }) })
+  assert.equal(missing.latest, null)
+  assert.match(missing.error, /registry/)
+  resetUpdateCache()
+  const offline = await checkForUpdate({ force: true, fetchImpl: async () => { throw new Error('offline') } })
+  assert.equal(offline.updateAvailable, false)
+  assert.ok(offline.error)
+  resetUpdateCache()
+})
+
 console.log('\n[dsh-im smoke] API 围栏')
 
 function fakeResponse () {
@@ -297,7 +326,8 @@ function fakeRequest ({ body = {}, method = 'POST', headers = {} } = {}) {
 
 await test('API：未认证 401、方法 405、未知端点 404、写操作缺客户端头 403', async () => {
   const manager = {
-    state: () => ({ contractVersion: 1, accounts: [], platforms: [], pending: [], sessions: [], defaults: {} }),
+    state: async () => ({ contractVersion: 1, version: '0.6.5', accounts: [], platforms: [], pending: [], sessions: [], defaults: {}, catalog: { providers: [], workspaces: [], permissions: [], agentPresets: [] } }),
+    checkUpdate: async () => ({ current: '0.6.5', latest: '0.6.5', updateAvailable: false }),
   }
   const rejectHandler = createApiHandler({ manager, connection: { admit: () => ({ rejection: 401 }) }, log: { warn: () => {} } })
   const res1 = fakeResponse()
@@ -320,14 +350,19 @@ await test('API：未认证 401、方法 405、未知端点 404、写操作缺�
   const res5 = fakeResponse()
   await allowHandler(fakeRequest({ body: { endpoint: 'state' } }), res5)
   assert.equal(res5.status, 200)
-  assert.equal(JSON.parse(res5.body).ok, true)
+  assert.equal(JSON.parse(res5.body).value.version, '0.6.5')
+  const res6 = fakeResponse()
+  await allowHandler(fakeRequest({ body: { endpoint: 'update-check', payload: { force: true } } }), res6)
+  assert.equal(res6.status, 200)
+  assert.equal(JSON.parse(res6.body).value.current, '0.6.5')
 })
 
 await test('API：qr.* 端点（客户端头 + 委托 manager）', async () => {
   const calls = []
   const pairing = { platform: 'feishu', phase: 'waiting', qrImage: 'data:image/png;base64,AAAA', expiresAt: Date.now() + 60_000, pollIntervalMs: 2000 }
   const manager = {
-    state: () => ({ contractVersion: 1, accounts: [], platforms: [], pending: [], sessions: [], defaults: {} }),
+    state: async () => ({ contractVersion: 1, version: '0.6.5', accounts: [], platforms: [], pending: [], sessions: [], defaults: {}, catalog: { providers: [], workspaces: [], permissions: [], agentPresets: [] } }),
+    checkUpdate: async (force) => ({ current: '0.6.5', latest: '0.6.5', updateAvailable: false, force: force === true }),
     startQr: async (platform, settings) => { calls.push({ endpoint: 'start', platform, settings }); return pairing },
     qrStatus: (platform) => { calls.push({ endpoint: 'status', platform }); return pairing },
     qrCancel: (platform) => { calls.push({ endpoint: 'cancel', platform }); return { platform, phase: 'idle' } },

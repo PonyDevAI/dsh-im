@@ -65,7 +65,8 @@ type PlatformView = {
 
 | endpoint | payload | 返回 value |
 |---|---|---|
-| `state` | `{}` | `{ platforms: PlatformView[], accounts: AccountView[], pending: PendingView[], sessions: SessionView[], defaults: Defaults, contractVersion: 1 }` |
+| `state` | `{}` | `{ platforms, accounts, pending, sessions, defaults, contractVersion: 1, version, catalog: { providers, workspaces, permissions, agentPresets } }` |
+| `update-check` | `{ force?: boolean }` | `{ current, latest, updateAvailable, registry, checkedAt, error?, command }` |
 | `account.create` | `{ platform, config: Record<string,string>, settings?: Settings, label?: string }` | `{ account: AccountView, merged: boolean }` |
 | `account.settings` | `{ accountId, settings: Settings }` | `{ account: AccountView }` |
 | `account.label` | `{ accountId, label }` | `{ account: AccountView }` |

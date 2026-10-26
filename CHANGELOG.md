@@ -2,6 +2,30 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.7.0 — 2026-10-26
+
+设置页最终对齐 PonyDev 其他插件与 im-connect（头部动作 / 下拉 / 空态）。
+
+### 新增
+
+- **设置页头部动作**（对齐 dsh-model-usage / dsh-system-hud）：`v{version}` 版本号、`GitHub`、`问题反馈`、`检查更新` 四个 outline 按钮，删除原「刷新」；打开页面静默检查更新（有新版时按钮带提示点，不自动弹窗）。
+- **检查更新弹窗**：运行版本 / 最新版本 / 状态（已是最新 / 发现新版本 / 失败原因）/ 「本插件不提供自更新，请在 DSH 插件页更新」/ 可复制升级命令 / 重新检查。
+- **Host API**：`state` 增加 `version` 与 `catalog`（providers/models、workspaces、permissions、agentPresets，15s 缓存）；新增 `update-check` 端点（npm registry，10 分钟缓存、8s 超时、只读、不自更新）。
+
+### 变更
+
+- **添加账号设置区**：工作区 / 模型 / 权限 / Agent 预设 / 私聊准入 / 发送方式全部改为 `catalog` 驱动的下拉（不再用文本输入或 SegmentedTabs）；两列 gap 12/16、容器 padding 16 / radius 12 / 1px 边框、控件 36px。
+- **空态处理**：删除右栏「从左侧选择一个账号」虚线框；无选中时右栏空白；没有任何账号时整页单栏（平台列表占满）。
+- i18n 新增 `action.github/issues/checkUpdate/...`、`update.*`、`option.default`（131 键 zh/en 一致）。
+
+### 测试
+
+- `render-test.mjs` 132 → **141 项断言**（头部四项、静默/强制检查与弹窗文案、6 个 catalog 下拉、无空态框、无账号单栏、间距/尺寸）；`npm run smoke` 39（含 update-check 纯函数/网络失败/API）；`npm test` 263；`npm run check` 全绿。
+
+### 已知限制
+
+- DSH 0.2.1-rc.2 无 `Select` primitive，下拉为原生控件 + token 样式；真实宿主视觉需重启回归；Lark 与飞书共用品牌图形；update-check 依赖 registry 网络（失败只提示，不影响其他功能）。
+
 ## 0.6.5 — 2026-10-26
 
 「添加账号」弹窗按 im-connect 重做（间距 / 尺寸 / 文案对齐）。

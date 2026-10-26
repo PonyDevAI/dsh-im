@@ -249,8 +249,9 @@ const primitiveCalls = ['P.Button', 'P.Switch', 'P.Tag', 'P.Modal', 'P.Segmented
 check('控件委托官方 primitives', primitiveCalls.every((name) => source.indexOf(name) >= 0),
   JSON.stringify(primitiveCalls.filter((name) => source.indexOf(name) === -1)))
 check('没有手写原子组件 / 自定义控件标记',
-  !/h\('select'/.test(source) && !/role:\s*'switch'/.test(source) && !/imc-overlay/.test(source) &&
-  !/imc-(?:btn|switch|tag|tabs)\b/.test(source))
+  !/role:\s*'switch'/.test(source) && !/imc-overlay/.test(source) &&
+  !/imc-(?:btn|switch|tag|tabs)\b/.test(source) &&
+  /NativeSelect/.test(source), '原生 select 仅用于 catalog 下拉（DSH 无 Select primitive）')
 check('不给 primitive 传 style 覆写度量', !/h\(P\.[A-Za-z]+,\s*\{[^}]*style\s*:/s.test(source))
 check('不猜 DOM：无 querySelectorAll / KeyboardEvent / MutationObserver',
   !/querySelectorAll/.test(source) && !/KeyboardEvent/.test(source) && !/MutationObserver/.test(source))
@@ -632,7 +633,10 @@ if (testApi) {
     inspectorSource.indexOf("t('inspector.more')") >= 0 && inspectorSource.indexOf("t('inspector.check')") >= 0 &&
     inspectorSource.indexOf("t('account.reconnect')") >= 0 && inspectorSource.indexOf("t('inspector.remove')") >= 0 &&
     inspectorSource.indexOf('imc-checks') >= 0)
-  check('无选中账号时 inspector 空态', sectionSource.indexOf("t('inspector.empty')") >= 0)
+  check('删除右栏虚线空态框（无选中时右栏空白）', !/imc-insp-empty/.test(source) && !/t\('inspector\.empty'\)/.test(sectionSource))
+  check('无账号时设置页单栏', /imc-settings-body-single/.test(source) &&
+    /\.imc-settings-body-single\{grid-template-columns:1fr\}/.test(source) &&
+    sectionSource.indexOf("'imc-settings-body-single'") >= 0 && sectionSource.indexOf('hasAccounts') >= 0)
   check('两栏容器与窄屏单栏降级', /\.imc-settings-body\{[^}]*grid-template-columns:minmax\(260px,320px\) 1fr/.test(source) &&
     /@media \(max-width:720px\)\{\.imc-settings-body\{grid-template-columns:1fr\}\}/.test(source))
   check('默认设置入口在左栏底部（不再占整卡）', sectionSource.indexOf("className: 'imc-defaults-entry'") > sectionSource.indexOf("className: 'imc-platforms'") &&
@@ -755,6 +759,48 @@ if (testApi) {
 
   // 绑定弹窗结构：设置区在 tabs 上方、720 宽、受控例外尺寸
   const bindSource = source.slice(source.indexOf('function AddAccountModal'), source.indexOf('function toSettings'))
+  // 顶部 actions / 更新检查
+  const headSource = source.slice(source.indexOf('const SettingsSection = React.memo'), source.indexOf('function groupOfAccount'))
+  check('顶部版本 / GitHub / Issues / 检查更新（无刷新按钮）', headSource.indexOf("'v' + version") >= 0 &&
+    headSource.indexOf('GITHUB_URL') >= 0 && headSource.indexOf('ISSUES_URL') >= 0 &&
+    headSource.indexOf("t('action.checkUpdate')") >= 0 && headSource.indexOf("t('action.refresh')") === -1)
+  check('打开页面静默 update-check(false)，点击才 force + 弹窗', /updateCheck\(\{ force: force === true \}\)/.test(source) &&
+    headSource.indexOf('runUpdateCheck(false, false)') >= 0 && headSource.indexOf('runUpdateCheck(true, true)') >= 0)
+  const updateSource = source.slice(source.indexOf('function UpdateModal'), source.indexOf('const SettingsSection = React.memo'))
+  check('更新弹窗含运行/最新版本、状态、说明、命令与复制/重新检查', updateSource.indexOf("t('update.current')") >= 0 &&
+    updateSource.indexOf("t('update.latest')") >= 0 && updateSource.indexOf("t('update.statusLatest')") >= 0 &&
+    updateSource.indexOf("t('update.statusAvailable'") >= 0 && updateSource.indexOf("t('update.statusFailed'") >= 0 &&
+    updateSource.indexOf("t('update.noAutoUpdate')") >= 0 && updateSource.indexOf("t('update.command')") >= 0 &&
+    updateSource.indexOf("t('action.copy')") >= 0 && updateSource.indexOf("t('update.recheck')") >= 0)
+  check('update-check 端点与 API 封装', source.indexOf("'update-check'") >= 0 &&
+    source.indexOf('updateCheck:') >= 0 && source.indexOf("unwrap('update-check'") >= 0)
+
+  // 添加账号设置区：六个 catalog 下拉（无 SegmentedTabs/文本输入）
+  const bindSource2 = source.slice(source.indexOf('function BindSettingsBlock'), source.indexOf('function AddAccountModal'))
+  check('设置区 6 个 Select 且来自 catalog', (bindSource2.match(/h\(NativeSelect,/g) || []).length === 6 &&
+    bindSource2.indexOf('catalogWorkspaceOptions') >= 0 && bindSource2.indexOf('catalogModelOptions') >= 0 &&
+    bindSource2.indexOf('catalogPermissionOptions') >= 0 && bindSource2.indexOf('catalogAgentPresetOptions') >= 0 &&
+    bindSource2.indexOf('optionsForPrivateAccess') >= 0 && bindSource2.indexOf('optionsForSendMode') >= 0,
+  String((bindSource2.match(/h\(NativeSelect,/g) || []).length))
+  check('设置区不再使用 SegmentedTabs / 文本输入', bindSource2.indexOf('SegmentedTabs') === -1 &&
+    bindSource2.indexOf('TextField') === -1)
+  check('设置区两列 grid（列距 16 / 行距 12 / padding16 / radius12 / border-l1）',
+    /\.imc-bind-settings\{[^}]*grid-template-columns:1fr 1fr[^}]*gap:12px 16px[^}]*padding:16px[^}]*border-radius:12px[^}]*border:1px solid var\(--dsw-alias-border-l1/.test(source))
+  const sampleCatalog = {
+    providers: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'chat', name: 'Chat' }] }],
+    workspaces: [{ path: '/demo/repo', title: 'Demo' }, { path: '/demo/ops', title: '' }],
+    permissions: [{ value: 'default', name: 'Default' }],
+    agentPresets: [{ id: 'standard', name: 'Standard' }],
+  }
+  check('catalog 下拉选项构造正确', testApi.catalogModelOptions(sampleCatalog, i18nZh).length === 2 &&
+    testApi.catalogModelOptions(sampleCatalog, i18nZh)[1].value === 'deepseek::chat' &&
+    testApi.catalogModelOptions(sampleCatalog, i18nZh)[1].label === 'DeepSeek / Chat' &&
+    testApi.catalogWorkspaceOptions(sampleCatalog, i18nZh)[1].label === 'Demo' &&
+    testApi.catalogWorkspaceOptions(sampleCatalog, i18nZh)[2].label === '/demo/ops' &&
+    testApi.catalogPermissionOptions(sampleCatalog, i18nZh)[1].value === 'default' &&
+    testApi.catalogAgentPresetOptions(sampleCatalog, i18nZh)[1].value === 'standard' &&
+    testApi.splitModelValue('deepseek::chat').model === 'chat' && testApi.modelValueOf({ provider: 'deepseek', model: 'chat' }) === 'deepseek::chat')
+
   check('设置区（BindSettingsBlock）在 tabs 上方', bindSource.indexOf('h(BindSettingsBlock') >= 0 &&
     bindSource.indexOf('h(BindSettingsBlock') < bindSource.indexOf('tabs,'))
   check('标题使用「配置 X」+ 平台 Logo', bindSource.indexOf("t('qr.bindTitle'") >= 0 && bindSource.indexOf('PlatformLogo') >= 0)
@@ -765,7 +811,7 @@ if (testApi) {
   check('无 220px 虚线二维码框', !/imc-qrbox/.test(source) && !/qr\.placeholder/.test(source))
   check('tabs 受控例外：32px 容器 / 26px 项 / 13px', /\.imc-bind-tabs\{height:32px/.test(source) &&
     /\.imc-bind-tabs \[role="tab"\][^{]*\{height:26px;font-size:13px\}/.test(source))
-  check('手动表单 36px 高 / 13px / radius 8', /\.imc-bind-field input\{height:36px;padding:0 12px;font-size:13px;border-radius:8px\}/.test(source))
+  check('手动表单 36px 高 / 13px / radius 8', /\.imc-bind-field input,\.imc-bind-field select\{height:36px;padding:0 12px;font-size:13px;border-radius:8px\}/.test(source))
   check('手动 footer 取消 outline + 添加 primary', /variant: 'outline', onClick: close/.test(bindSource) &&
     /variant: 'primary', disabled: busy, onClick: submit/.test(bindSource))
   check('弹窗宽 720（wide）', /\.imc-modal-wide\{width:720px/.test(source) && bindSource.indexOf('wide: true') >= 0)
