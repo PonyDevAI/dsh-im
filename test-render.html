@@ -76,6 +76,7 @@
   .imc-btn:disabled{opacity:.55;cursor:default}
   .imc-btn-primary{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-1);font-weight:600}
   .imc-btn-ghost{background:transparent;border-color:transparent;color:var(--dsw-alias-label-secondary)}
+  .imc-btn-outline{background:transparent;border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
   .imc-switch{appearance:none;flex:none;width:34px;height:20px;border-radius:999px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);position:relative;cursor:pointer;padding:0}
   .imc-switch i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:999px;background:var(--dsw-alias-label-tertiary);transition:left .14s ease}
   .imc-switch.imc-on{border-color:transparent;background:var(--dsw-alias-state-success-primary)}
@@ -93,6 +94,16 @@
     font-family:inherit;font-size:12px;padding:0 8px;min-width:0;box-sizing:border-box}
   .imc-select{height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
     font-family:inherit;font-size:12px;padding:0 8px;min-width:0;box-sizing:border-box}
+  .bind-stage{display:flex;justify-content:center;padding:8px 0}
+  .bind-modal{width:720px;max-width:100%;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:16px;
+    box-shadow:0 8px 24px rgba(16,24,40,.18);padding:16px}
+  .bind-modal-head{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;margin-bottom:16px}
+  .bind-modal-close{margin-left:auto;appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);
+    width:28px;height:28px;border-radius:999px;font-size:16px;cursor:pointer}
+  .bind-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .bind-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+  .imc-bind-field input,.imc-bind-field select{height:36px;padding:0 12px;font-size:13px;border-radius:8px;box-sizing:border-box;
+    border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit}
 </style>
 </head>
 <body data-theme="light" data-lang="zh">
@@ -130,6 +141,14 @@
       <div class="iconrow" id="iconRow"></div>
     </div>
     <div class="errlist" id="errList"></div>
+  </section>
+
+  <section class="panel-block" id="bindViewSection" hidden>
+    <div class="block-head">
+      <span class="block-title">添加账号弹窗 · 对照视图</span>
+      <span class="block-desc" id="bindViewNote">hash: #view=bind-qr|bind-manual&amp;phase=waiting|scanned|expired|failed</span>
+    </div>
+    <div class="bind-stage" id="bindView"></div>
   </section>
 
   <section class="panel-block">
@@ -707,45 +726,119 @@
     })
     return row
   }
+  function qrPanelPreview(phase) {
+    var panel = el('div', 'imc-qr')
+    panel.setAttribute('data-phase', phase)
+    var image = el('img', 'imc-qr-img')
+    image.src = FAKE_QR
+    image.alt = T('qr.alt', { platform: '飞书' })
+    if (phase === 'waiting' || phase === 'scanned') {
+      panel.appendChild(el('div', 'imc-qr-hint', T('qr.scanHint', { platform: '飞书' })))
+      panel.appendChild(image)
+      panel.appendChild(el('div', 'imc-qr-timer', T('qr.expiresIn', { time: phase === 'scanned' ? '4:32' : '4:57' })))
+      if (phase === 'scanned') panel.appendChild(el('div', 'imc-qr-status imc-qr-status-ok', T('qr.scanned')))
+    } else if (phase === 'saving') {
+      panel.appendChild(el('div', 'imc-qr-status', T('qr.saving')))
+    } else if (phase === 'starting') {
+      panel.appendChild(el('div', 'imc-qr-hint', T('qr.generating')))
+    } else if (phase === 'expired') {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-error', T('qr.reasonExpired')))
+      panel.appendChild(el('div', 'imc-qr-actions', [btn(T('qr.regenerate'), 'outline')]))
+    } else if (phase === 'failed') {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-error', T('qr.reasonNetwork')))
+      panel.appendChild(el('div', 'imc-qr-actions', [btn(T('qr.regenerate'), 'outline')]))
+    } else {
+      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-ok', T('qr.saved')))
+    }
+    return panel
+  }
   function qrCard(phase, caption) {
     var card = el('div', 'surface')
     card.appendChild(el('div', 'surface-cap', caption))
-    var panel = el('div', 'imc-qr')
-    panel.setAttribute('data-phase', phase)
-    var showImage = phase === 'waiting' || phase === 'scanned' || phase === 'saving'
-    var box = el('div', 'imc-qrbox' + (showImage ? '' : ' imc-qrbox-empty'))
-    if (showImage) {
-      var image = el('img', 'imc-qr-img')
-      image.src = FAKE_QR
-      image.alt = T('qr.alt', { platform: '飞书' })
-      box.appendChild(image)
-    } else {
-      box.appendChild(el('span', 'imc-qr-placeholder', T('qr.placeholder')))
-    }
-    panel.appendChild(box)
-    if (phase === 'waiting') {
-      panel.appendChild(el('div', 'imc-qr-status', T('qr.hint')))
-      panel.appendChild(el('div', 'imc-qr-timer', T('qr.expiresIn', { time: '1:05' })))
-      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']]))
-    } else if (phase === 'scanned') {
-      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-ok', T('qr.scanned')))
-      panel.appendChild(el('div', 'imc-qr-timer', T('qr.expiresIn', { time: '0:42' })))
-      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']]))
-    } else if (phase === 'saving') {
-      panel.appendChild(el('div', 'imc-qr-status', T('qr.saving')))
-      panel.appendChild(qrActions([[T('action.cancel'), 'ghost']], { disabledCancel: true }))
-    } else if (phase === 'expired') {
-      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-warn', T('qr.expired')))
-      panel.appendChild(el('div', 'imc-qr-reason', T('qr.reason', { reason: 'network' })))
-      panel.appendChild(qrActions([[T('qr.regenerate'), 'primary'], [T('action.cancel'), 'ghost']]))
-    } else {
-      panel.appendChild(el('div', 'imc-qr-status imc-qr-status-error', T('qr.failed')))
-      panel.appendChild(el('div', 'imc-qr-reason', T('qr.reason', { reason: 'unsupported' })))
-      panel.appendChild(qrActions([[T('qr.regenerate'), 'primary'], [T('action.cancel'), 'ghost']]))
-    }
-    card.appendChild(panel)
+    card.appendChild(qrPanelPreview(phase))
     return card
   }
+  function bindField(label, value, placeholder, secret) {
+    var wrap = el('label', 'imc-bind-field')
+    wrap.appendChild(el('span', 'imc-flabel', label))
+    var input = el('input')
+    input.type = secret ? 'password' : 'text'
+    input.value = value || ''
+    input.placeholder = placeholder || ''
+    wrap.appendChild(input)
+    return wrap
+  }
+  function bindSettingsPreview() {
+    var grid = el('div', 'imc-bind-settings')
+    var defaults = window.__dshImFixture.defaults
+    grid.appendChild(bindField(T('field.cwd'), defaults.cwd, T('placeholder.cwd')))
+    grid.appendChild(bindField(T('field.model'), defaults.model, T('placeholder.model')))
+    grid.appendChild(bindField(T('field.permission'), defaults.permission, T('placeholder.permission')))
+    grid.appendChild(bindField(T('field.agentPreset'), defaults.agentPreset, T('placeholder.agentPreset')))
+    var access = el('label', 'imc-bind-field')
+    access.appendChild(el('span', 'imc-flabel', T('defaults.privateAccess')))
+    var accessSelect = el('select')
+    ;[['approved', T('option.accessApproved')], ['all', T('option.accessAll')]].forEach(function (item) {
+      var option = el('option', null, item[1])
+      option.value = item[0]
+      accessSelect.appendChild(option)
+    })
+    access.appendChild(accessSelect)
+    grid.appendChild(access)
+    var send = el('label', 'imc-bind-field')
+    send.appendChild(el('span', 'imc-flabel', T('defaults.sendMode')))
+    var sendSelect = el('select')
+    var sendOption = el('option', null, T('option.sendQueue'))
+    sendSelect.appendChild(sendOption)
+    send.appendChild(sendSelect)
+    grid.appendChild(send)
+    grid.appendChild(el('div', 'imc-bind-cmd', [
+      el('span', 'imc-bind-cmd-item', [el('span', 'imc-inline-label', T('defaults.commandDm')), toggleSwitch(true)]),
+      el('span', 'imc-bind-cmd-item', [el('span', 'imc-inline-label', T('defaults.commandGroup')), toggleSwitch(true)]),
+    ]))
+    return grid
+  }
+  function bindTabsPreview(active) {
+    var wrap = el('div', 'imc-bind-tabs')
+    var tabs = el('div', 'imc-tabs')
+    tabs.setAttribute('role', 'tablist')
+    ;[['qr', T('qr.tabQr')], ['manual', T('qr.tabManual')]].forEach(function (item) {
+      var tab = el('button', 'imc-tab' + (item[0] === active ? ' imc-tab-on' : ''), item[1])
+      tab.type = 'button'
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('aria-selected', item[0] === active ? 'true' : 'false')
+      tabs.appendChild(tab)
+    })
+    wrap.appendChild(tabs)
+    return wrap
+  }
+  function buildBindView(tab, phase) {
+    var root = document.getElementById('bindView')
+    root.replaceChildren()
+    var modal = el('div', 'bind-modal')
+    var head = el('div', 'bind-modal-head', [brand('feishu', 24, true), el('span', null, T('qr.bindTitle', { platform: '飞书' }))])
+    var close = el('button', 'bind-modal-close', '×')
+    close.type = 'button'
+    close.setAttribute('aria-label', T('action.close'))
+    head.appendChild(close)
+    modal.appendChild(head)
+    modal.appendChild(bindSettingsPreview())
+    modal.appendChild(bindTabsPreview(tab))
+    if (tab === 'qr') {
+      modal.appendChild(qrPanelPreview(phase))
+    } else {
+      modal.appendChild(el('div', 'imc-bind-hint', T('qr.manualHint')))
+      modal.appendChild(bindField('App ID', '', 'cli_xxxxxxxxxxxx'))
+      modal.appendChild(bindField('App Secret', '', 'xxxxxxxxxxxxxxxx', true))
+      modal.appendChild(bindField(T('addAccount.remark'), '', T('account.remarkPlaceholder')))
+      var actions = el('div', 'bind-modal-actions')
+      actions.appendChild(btn(T('action.cancel'), 'outline'))
+      actions.appendChild(btn(T('addAccount.submit'), 'primary'))
+      modal.appendChild(actions)
+    }
+    root.appendChild(modal)
+  }
+
   function buildQrPreview() {
     var root = document.getElementById('qrPreview')
     root.replaceChildren()
@@ -815,12 +908,23 @@
     document.getElementById('barNote').textContent = '假数据 · 不联网 · 不依赖宿主 · 浅/深色 × 中/英'
     document.getElementById('themeBtn').textContent = document.body.getAttribute('data-theme') === 'dark' ? '浅色' : '深色'
     document.getElementById('langBtn').textContent = currentLang() === 'zh' ? 'English' : '中文'
-    buildSlotsTable()
-    buildI18n()
-    buildIcons()
-    buildSettingsPreview()
-    buildQrPreview()
-    buildPanelPreview()
+    var query = window.__dshImQuery || {}
+    var bindView = query.view === 'bind-qr' ? 'qr' : (query.view === 'bind-manual' ? 'manual' : '')
+    var sections = Array.prototype.slice.call(document.querySelectorAll('main > section'))
+    sections.forEach(function (section) { section.hidden = Boolean(bindView) && section.id !== 'bindViewSection' })
+    var bindSection = document.getElementById('bindViewSection')
+    if (bindSection) bindSection.hidden = !bindView
+    if (!bindView) {
+      buildSlotsTable()
+      buildI18n()
+      buildIcons()
+      buildSettingsPreview()
+      buildQrPreview()
+      buildPanelPreview()
+    } else {
+      document.getElementById('bindViewNote').textContent = '#view=' + query.view + (query.phase ? ' & phase=' + query.phase : '')
+      buildBindView(bindView, query.phase || 'waiting')
+    }
     updateStatus()
   }
   function updateStatus() {
@@ -864,6 +968,7 @@
     } catch (error) { query = {} }
     if (query.theme === 'dark') document.body.setAttribute('data-theme', 'dark')
     if (query.lang === 'en') document.body.setAttribute('data-lang', 'en')
+    window.__dshImQuery = query
   })()
 
   document.getElementById('themeBtn').addEventListener('click', function () {

@@ -84,7 +84,7 @@ npm pack --dry-run         # 发布内容检查
 - 不用 DOM / CSS 注入、MutationObserver、私有页签协议，不劫持 `sidebar.workspaces`；槽位不存在时用 `ctx.slots.inject` 静默跳过，不报错；
 - 文案全走 i18n；凭据字段只显示掩码；诊断只显示「通过 / 失败 / 未验证 + 耗时 + 静态原因码」，不显示平台正文、凭据、真实 ID；
 - 设置页只放短标签 + 控件，不写大段说明文（说明放 README / DESIGN）；
-- **UI 数值白名单**（`scripts/check-ui.mjs` 强制）：字号只允许 `9.5 / 11 / 12 / 13 / 14 / 16 / 20`（px）；圆角只允许 `4 / 12 / 16 / 999`（px）以及 `50%`；新增值先改本规范与脚本，再使用；
+- **UI 数值白名单**（`scripts/check-ui.mjs` 强制）：字号只允许 `9.5 / 11 / 12 / 13 / 14 / 16 / 20`（px）；圆角只允许 `4 / 8 / 12 / 16 / 999`（px）以及 `50%`（8 = DSH radius-sm，表单控件用）；新增值先改本规范与脚本，再使用；
 - **品牌图标**：平台 Logo 用内联 SVG（真实品牌图形），品牌色只允许写在 client.js 的 `// #region brand-icons … // #endregion brand-icons` 内（门禁放行该 region）；图标路径来源与商标声明见 README「品牌图标与商标」，新增平台时同步更新 `BRAND_ICONS` 与声明；
 - **客户端 bundle 约束**（`scripts/check-ui.mjs` 强制）：只允许 `require('react')` / `require('react-dom')` / `require('@deepseek-ai/dsh-client-ui-primitives')`；禁止 `console.*`；颜色只能出现在 `var(--dsw-*, fallback)` 或 `var(--ds-*, fallback)` 里；
 - 四个槽位必须注册（`settings.section` / `main` / `sidebar.panellist` / `sidebar.session.row.leading`），且必须 `ctx.locale.register(NS, { zh, en })`（NS = `dsh-im`）；

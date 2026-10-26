@@ -349,7 +349,7 @@ for (const match of css.matchAll(/font-size\s*:\s*([^;}]+)/g)) {
 }
 check('字号只用 9.5/11/12/13/14/16/20px', fontSizes.length === 0, JSON.stringify(fontSizes.slice(0, 6)))
 
-const allowedRadii = new Set([4, 12, 16, 999])
+const allowedRadii = new Set([4, 8, 12, 16, 999])
 const radii = []
 for (const match of css.matchAll(/border-radius\s*:\s*([^;}]+)/g)) {
   for (const part of match[1].trim().split(/\s+/)) {
@@ -358,7 +358,7 @@ for (const match of css.matchAll(/border-radius\s*:\s*([^;}]+)/g)) {
     else if (!allowedRadii.has(Number(px[1]))) radii.push(part)
   }
 }
-check('圆角只用 4/12/16/999px', radii.length === 0, JSON.stringify(radii.slice(0, 6)))
+check('圆角只用 4/8/12/16/999px', radii.length === 0, JSON.stringify(radii.slice(0, 6)))
 
 // ---------------------------------------------------------------- HTTP 契约
 check("只请求 POST /im", /fetch\(\s*'\/im'/.test(source) && !/fetch\(\s*'[^']*(?:account|session|defaults|delivery)[^']*'/.test(source))
@@ -689,63 +689,86 @@ if (testApi) {
     tabs.props.items.length === 2 && tabs.props.items[0].value === 'qr' && tabs.props.items[1].value === 'manual' &&
     tabs.props.items[0].label === i18nZh('qr.tabQr') && tabs.props.value === 'qr' && tabs.props.label === i18nZh('qr.tabsAria'))
 
-  // 扫码面板各状态渲染（纯展示层）
+  // 扫码面板各状态渲染（纯展示层，对齐 im-connect）
   const basePairing = { phase: 'waiting', qrImage: 'data:image/png;base64,AAAA', expiresAt: 1700000060000, pollIntervalMs: 2000 }
   const waiting = testApi.QrPanelView({
     t: i18nZh,
     platform: 'feishu',
-    platformLabel: 'Feishu',
+    platformLabel: '飞书',
     phase: 'waiting',
     pairing: basePairing,
     remainingMs: 65000,
     onRegenerate() {},
-    onCancel() {},
   })
   const qrImg = findTag(waiting, 'img')
-  check('waiting 渲染固定尺寸二维码 <img>', Boolean(qrImg) && qrImg.props.src === basePairing.qrImage &&
-    String(qrImg.props.alt).indexOf('Feishu') >= 0)
-  check('waiting 显示扫码提示与倒计时', textOf(waiting).indexOf(i18nZh('qr.hint')) >= 0 &&
-    textOf(waiting).indexOf(i18nZh('qr.expiresIn', { time: '1:05' })) >= 0)
-  check('waiting 只提供取消按钮', Boolean(buttonByText(waiting, i18nZh('action.cancel'))) &&
-    buttonByText(waiting, i18nZh('action.cancel')).props.disabled === false &&
+  check('waiting 渲染二维码 <img>（无虚线大框/占位文案）', Boolean(qrImg) && qrImg.props.src === basePairing.qrImage &&
+    String(qrImg.props.alt).indexOf('飞书') >= 0 && !/imc-qrbox|imc-qr-placeholder/.test(JSON.stringify(waiting)))
+  check('waiting 显示平台扫码提示与倒计时', textOf(waiting).indexOf(i18nZh('qr.scanHint', { platform: '飞书' })) >= 0 &&
+    textOf(waiting).indexOf(i18nZh('qr.expiresIn', { time: '1:05' })) >= 0,
+  textOf(waiting))
+  check('二维码面板不再有取消按钮（用右上 X 关闭）', !buttonByText(waiting, i18nZh('action.cancel')) &&
     !buttonByText(waiting, i18nZh('qr.regenerate')))
 
   const scanned = testApi.QrPanelView({ t: i18nZh, phase: 'scanned', pairing: { ...basePairing, phase: 'scanned' }, remainingMs: 30000 })
   check('scanned 显示手机确认提示', textOf(scanned).indexOf(i18nZh('qr.scanned')) >= 0)
 
   const saving = testApi.QrPanelView({ t: i18nZh, phase: 'saving', pairing: { ...basePairing, phase: 'saving' }, remainingMs: 0 })
-  const savingCancel = buttonByText(saving, i18nZh('action.cancel'))
-  check('saving 显示保存提示并禁用取消', textOf(saving).indexOf(i18nZh('qr.saving')) >= 0 &&
-    Boolean(savingCancel) && savingCancel.props.disabled === true &&
-    !buttonByText(saving, i18nZh('qr.regenerate')))
+  check('saving 显示保存提示且无按钮', textOf(saving).indexOf(i18nZh('qr.saving')) >= 0 && buttonsOf(saving).length === 0)
 
   const expired = testApi.QrPanelView({
     t: i18nZh,
     phase: 'expired',
-    pairing: { phase: 'expired', error: 'network' },
+    pairing: { phase: 'expired', error: 'expired' },
     remainingMs: 0,
     onRegenerate() {},
-    onCancel() {},
   })
-  check('expired 显示原因与重新生成', textOf(expired).indexOf(i18nZh('qr.expired')) >= 0 &&
-    textOf(expired).indexOf(i18nZh('qr.reason', { reason: 'network' })) >= 0 &&
-    Boolean(buttonByText(expired, i18nZh('qr.regenerate'))))
+  const expiredRetry = buttonByText(expired, i18nZh('qr.regenerate'))
+  check('expired 显示友好原因 + outline 重新生成', textOf(expired).indexOf(i18nZh('qr.reasonExpired')) >= 0 &&
+    textOf(expired).indexOf('expired') < 0, textOf(expired))
+  check('expired 重新生成按钮为 outline 且无取消按钮', Boolean(expiredRetry) && expiredRetry.props.variant === 'outline' &&
+    !buttonByText(expired, i18nZh('action.cancel')))
 
-  const failed = testApi.QrPanelView({ t: i18nZh, phase: 'failed', error: 'unsupported', pairing: { phase: 'failed' }, remainingMs: 0 })
-  check('failed 显示失败原因与重新生成', textOf(failed).indexOf(i18nZh('qr.failed')) >= 0 &&
-    textOf(failed).indexOf(i18nZh('qr.reason', { reason: 'unsupported' })) >= 0 &&
-    Boolean(buttonByText(failed, i18nZh('qr.regenerate'))))
+  const failed = testApi.QrPanelView({ t: i18nZh, phase: 'failed', error: 'network', pairing: { phase: 'failed', error: 'network' }, remainingMs: 0 })
+  check('failed 只显示映射后的友好原因，不显示原始码', textOf(failed).indexOf(i18nZh('qr.reasonNetwork')) >= 0 &&
+    !/原因|Reason:/.test(textOf(failed)) && textOf(failed).indexOf('network') < 0,
+  textOf(failed))
+  check('failed 提供 outline 重新生成', (() => {
+    const button = buttonByText(failed, i18nZh('qr.regenerate'))
+    return Boolean(button) && button.props.variant === 'outline'
+  })())
+
+  const succeeded = testApi.QrPanelView({ t: i18nZh, phase: 'success', pairing: { phase: 'success' }, remainingMs: 0 })
+  check('success 显示绿色绑定成功文案', textOf(succeeded).indexOf(i18nZh('qr.saved')) >= 0)
 
   const starting = testApi.QrPanelView({ t: i18nZh, phase: 'starting', pairing: null, remainingMs: 0 })
-  check('starting 无二维码时显示占位文案', textOf(starting).indexOf(i18nZh('qr.placeholder')) >= 0)
+  check('starting 只显示一行生成中文案', textOf(starting).indexOf(i18nZh('qr.generating')) >= 0 &&
+    !findTag(starting, 'img') && !/imc-qrbox/.test(JSON.stringify(starting)))
+
   const noExpiry = testApi.QrPanelView({
     t: i18nZh,
     phase: 'waiting',
     pairing: { phase: 'waiting', qrImage: 'data:image/png;base64,AAA' },
     remainingMs: 0,
   })
-  check('没有 expiresAt 时不误判为过期', textOf(noExpiry).indexOf(i18nZh('qr.hint')) >= 0 &&
-    textOf(noExpiry).indexOf(i18nZh('qr.expired')) === -1)
+  check('没有 expiresAt 时不误判为过期', textOf(noExpiry).indexOf(i18nZh('qr.scanHint', { platform: '' })) >= 0 &&
+    textOf(noExpiry).indexOf(i18nZh('qr.reasonExpired')) === -1)
+
+  // 绑定弹窗结构：设置区在 tabs 上方、720 宽、受控例外尺寸
+  const bindSource = source.slice(source.indexOf('function AddAccountModal'), source.indexOf('function toSettings'))
+  check('设置区（BindSettingsBlock）在 tabs 上方', bindSource.indexOf('h(BindSettingsBlock') >= 0 &&
+    bindSource.indexOf('h(BindSettingsBlock') < bindSource.indexOf('tabs,'))
+  check('标题使用「配置 X」+ 平台 Logo', bindSource.indexOf("t('qr.bindTitle'") >= 0 && bindSource.indexOf('PlatformLogo') >= 0)
+  check('新建账号提交 settings（含 defaults 预填）', bindSource.indexOf('settings: bindSettings') >= 0 &&
+    bindSource.indexOf('buildQrSettings(defaults)') >= 0 && bindSource.indexOf('onChange: patchBind') >= 0)
+  check('二维码 200×200 / 白底 / 12px 圆角', /\.imc-qr-img\{[^}]*width:200px[^}]*height:200px[^}]*border-radius:12px/.test(source) &&
+    /\.imc-qr-img\{[^}]*background:var\(--dsw-alias-bg-layer-1/.test(source))
+  check('无 220px 虚线二维码框', !/imc-qrbox/.test(source) && !/qr\.placeholder/.test(source))
+  check('tabs 受控例外：32px 容器 / 26px 项 / 13px', /\.imc-bind-tabs\{height:32px/.test(source) &&
+    /\.imc-bind-tabs \[role="tab"\][^{]*\{height:26px;font-size:13px\}/.test(source))
+  check('手动表单 36px 高 / 13px / radius 8', /\.imc-bind-field input\{height:36px;padding:0 12px;font-size:13px;border-radius:8px\}/.test(source))
+  check('手动 footer 取消 outline + 添加 primary', /variant: 'outline', onClick: close/.test(bindSource) &&
+    /variant: 'primary', disabled: busy, onClick: submit/.test(bindSource))
+  check('弹窗宽 720（wide）', /\.imc-modal-wide\{width:720px/.test(source) && bindSource.indexOf('wide: true') >= 0)
 
   // 轮询/倒计时控制器：用假定时器验证 start/poll/success/expired/cleanup/cancel/restart
   function makeFakeTimers() {

@@ -5,7 +5,7 @@
 //   2. no-console            客户端 bundle 不允许 console.*（宿主控制台由 Owner 负责，UI 静默降级）
 //   3. token-only-color      裸色值只能出现在 var(--dsw-*, fallback) / var(--ds-*, fallback) 里
 //   4. font-size             只允许 9.5 / 11 / 12 / 13 / 14 / 16 / 20（px）
-//   5. border-radius         只允许 4 / 12 / 16 / 999（px），另允许 50%
+//   5. border-radius         只允许 4 / 8 / 12 / 16 / 999（px），另允许 50%（8 = DSH radius-sm，表单控件用）
 //   6. required-slots        必须注册四个槽位：settings.section / main / sidebar.panellist /
 //                            sidebar.session.row.leading
 //   7. required-locale       必须调用 locale.register(NS, { zh, en })（NS = 'dsh-im'）
@@ -29,7 +29,7 @@ const REQUIRED_SLOTS = [
   'sidebar.session.row.leading',
 ]
 const FONT_SIZES = new Set([9.5, 11, 12, 13, 14, 16, 20])
-const RADII = new Set([4, 12, 16, 999])
+const RADII = new Set([4, 8, 12, 16, 999])
 const RADIUS_PERCENT = new Set(['50%'])
 
 function fail (message) {
