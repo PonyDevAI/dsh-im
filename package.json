@@ -1,0 +1,74 @@
+{
+  "name": "@ponydev/dsh-im",
+  "version": "0.1.0",
+  "description": "DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH，在聊天里下任务、收回复、批工具、答问题",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "im",
+    "telegram",
+    "feishu",
+    "lark",
+    "chatops",
+    "remote"
+  ],
+  "license": "MIT",
+  "author": "Pony <205503242+jmaubay7@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PonyDevAI/dsh-im.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PonyDevAI/dsh-im/issues"
+  },
+  "homepage": "https://github.com/PonyDevAI/dsh-im#readme",
+  "type": "module",
+  "files": [
+    "lib",
+    "locale",
+    "cordis.patch.yml",
+    "docs/*.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "RELEASE.md"
+  ],
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.3.0",
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "check": "for f in lib/*.js lib/engine/*.js lib/channels/*.js; do node --check \"$f\" || exit 1; done && node scripts/check-i18n.mjs && node scripts/check-privacy.mjs && node scripts/check-shots.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "check-i18n": "node scripts/check-i18n.mjs",
+    "release-notes": "node scripts/release-notes.mjs",
+    "test-ui": "node scripts/render-test.mjs",
+    "test-telegram": "node --test scripts/test-telegram.mjs"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}

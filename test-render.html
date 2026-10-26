@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-im · 离线 UI 预览</title>
+<style>
+  /* 预览页壳：只提供 --dsw-* token 与布局，插件样式由 lib/client.js 自己注入。 */
+  :root{
+    --dsw-alias-bg-base:#f6f7f9; --dsw-alias-bg-layer-1:#ffffff; --dsw-alias-bg-layer-2:#ffffff;
+    --dsw-alias-label-primary:#191f28; --dsw-alias-label-secondary:#637182; --dsw-alias-label-tertiary:#98a2b3;
+    --dsw-alias-border-l1:#e3e7ed; --dsw-alias-border-l2:#edf0f4; --dsw-alias-border-l3:#d5dae2;
+    --dsw-alias-interactive-bg-hover:rgba(38,49,72,.06);
+    --dsw-alias-state-business-primary:#4176e6; --dsw-alias-state-business-tertiary:#e8effd;
+    --dsw-alias-state-success-primary:#12b76a; --dsw-alias-state-success-tertiary:#e7f8f0;
+    --dsw-alias-state-warn-primary:#f79009; --dsw-alias-state-warn-tertiary:#fdf2e3;
+    --dsw-alias-state-error-primary:#f04438; --dsw-alias-state-error-tertiary:rgba(240,68,56,.12);
+    --dsw-alias-overlay-bg:rgba(16,24,40,.32);
+    --dsw-elevation-prominent:0 8px 24px rgba(16,24,40,.18);
+  }
+  body[data-theme="dark"]{
+    --dsw-alias-bg-base:#171a20; --dsw-alias-bg-layer-1:#20242c; --dsw-alias-bg-layer-2:#262b34;
+    --dsw-alias-label-primary:#eef1f6; --dsw-alias-label-secondary:#a7b0bf; --dsw-alias-label-tertiary:#7d8797;
+    --dsw-alias-border-l1:#333945; --dsw-alias-border-l2:#2c323d; --dsw-alias-border-l3:#3f4652;
+    --dsw-alias-interactive-bg-hover:rgba(255,255,255,.08);
+    --dsw-alias-state-business-primary:#7ea2ff; --dsw-alias-state-business-tertiary:#273349;
+    --dsw-alias-state-success-primary:#4ed17e; --dsw-alias-state-success-tertiary:#1e352a;
+    --dsw-alias-state-warn-primary:#f7ad31; --dsw-alias-state-warn-tertiary:#3a2d1b;
+    --dsw-alias-state-error-primary:#f25a5a; --dsw-alias-state-error-tertiary:rgba(242,90,90,.16);
+    --dsw-alias-overlay-bg:rgba(0,0,0,.55);
+    --dsw-elevation-prominent:0 8px 24px rgba(0,0,0,.45);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+    -webkit-font-smoothing:antialiased;padding:0 0 40px}
+  .bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    padding:12px 20px;border-bottom:1px solid var(--dsw-alias-border-l1);
+    background:var(--dsw-alias-bg-layer-1)}
+  .bar-title{font-size:14px;font-weight:600}
+  .bar-note{font-size:11px;color:var(--dsw-alias-label-secondary)}
+  .bar-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+  .bar-btn{appearance:none;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);
+    color:var(--dsw-alias-label-primary);font-size:12px;font-family:inherit;min-height:28px;padding:4px 10px;cursor:pointer}
+  .bar-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .bar-status{font-size:11px;color:var(--dsw-alias-label-secondary)}
+  .bar-status b{font-weight:600;color:var(--dsw-alias-label-primary)}
+  .bar-status .ok{color:var(--dsw-alias-state-success-primary)}
+  .bar-status .bad{color:var(--dsw-alias-state-error-primary)}
+  main{max-width:1180px;margin:0 auto;padding:20px}
+  .panel-block{border:1px solid var(--dsw-alias-border-l1);border-radius:16px;background:var(--dsw-alias-bg-layer-1);padding:16px;margin-bottom:20px}
+  .block-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .block-title{font-size:14px;font-weight:600}
+  .block-desc{font-size:11px;color:var(--dsw-alias-label-secondary)}
+  .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+  .surface{border:1px solid var(--dsw-alias-border-l2);border-radius:16px;background:var(--dsw-alias-bg-layer-1);padding:16px;min-width:0}
+  .surface-cap{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:10px}
+  .tbl{width:100%;border-collapse:collapse;font-size:12px}
+  .tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l2);vertical-align:top}
+  .tbl th{font-size:11px;color:var(--dsw-alias-label-secondary);font-weight:600}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .chip{font-size:11px;border-radius:999px;padding:2px 8px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
+  .iconrow{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  .iconcell{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;min-width:96px}
+  .iconcell .capp{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+  .preview-frame{border:1px dashed var(--dsw-alias-border-l2);border-radius:16px;padding:16px;background:var(--dsw-alias-bg-base)}
+  .preview-label{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px}
+  .errlist{font-size:11px;color:var(--dsw-alias-state-error-primary);margin-top:8px;white-space:pre-wrap}
+  @media (max-width:720px){main{padding:12px}.bar{padding:10px 12px}}
+</style>
+</head>
+<body data-theme="light" data-lang="zh">
+<header class="bar">
+  <div>
+    <div class="bar-title" id="barTitle">dsh-im · 离线 UI 预览</div>
+    <div class="bar-note" id="barNote">假数据 · 不联网 · 不依赖宿主 · 浅/深色 × 中/英</div>
+  </div>
+  <div class="bar-actions">
+    <button class="bar-btn" id="themeBtn" type="button">深色</button>
+    <button class="bar-btn" id="langBtn" type="button">English</button>
+  </div>
+  <div class="bar-status" id="status">加载中…</div>
+</header>
+
+<main>
+  <section class="panel-block">
+    <div class="block-head">
+      <span class="block-title">真源 harness</span>
+      <span class="block-desc">直接从 <span class="mono">lib/client.js</span> 抓到的槽注册、i18n 字典与样式注入结果；不渲染有状态组件。</span>
+    </div>
+    <div class="cols">
+      <div class="surface">
+        <div class="surface-cap">槽位注册（应为 4 个）</div>
+        <div id="slotsTable"></div>
+        <div class="chips" id="slotChips"></div>
+      </div>
+      <div class="surface">
+        <div class="surface-cap">i18n 字典（NS = dsh-im）</div>
+        <div id="i18nInfo"></div>
+      </div>
+    </div>
+    <div style="margin-top:16px">
+      <div class="surface-cap">纯组件真源渲染：侧栏图标 / 会话行徽标</div>
+      <div class="iconrow" id="iconRow"></div>
+    </div>
+    <div class="errlist" id="errList"></div>
+  </section>
+
+  <section class="panel-block">
+    <div class="block-head">
+      <span class="block-title">设置 → IM 助理</span>
+      <span class="block-desc">静态假数据预览（样式来自插件注入的真实 CSS）。</span>
+    </div>
+    <div class="preview-frame">
+      <div class="preview-label">settings.section · id im · order 42</div>
+      <div id="settingsPreview"></div>
+    </div>
+  </section>
+
+  <section class="panel-block">
+    <div class="block-head">
+      <span class="block-title">主栏 IM 频道</span>
+      <span class="block-desc">静态假数据预览（main key im-channels）。</span>
+    </div>
+    <div class="preview-frame">
+      <div class="preview-label">main · key im-channels</div>
+      <div id="panelPreview"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------------------------------------------------------------- 加载前桩：ModuleLoader / React / fetch
+(function () {
+  'use strict'
+  window.__dshImConsoleErrors = []
+  var nativeError = console.error.bind(console)
+  console.error = function () {
+    window.__dshImConsoleErrors.push(Array.prototype.map.call(arguments, String).join(' '))
+    nativeError.apply(null, arguments)
+  }
+  window.addEventListener('error', function (event) {
+    window.__dshImConsoleErrors.push(String(event.message || 'window error'))
+  })
+
+  var captured = { definition: null }
+  window.__dshImHarness = captured
+  window.__ModuleLoader__ = {
+    load: function (entry) { captured.definition = entry },
+  }
+
+  var makeElement = function (type, props) {
+    var children = Array.prototype.slice.call(arguments, 2)
+    return { type: type, props: props || {}, children: children }
+  }
+  function ComponentStub(props) { this.props = props || {} }
+  ComponentStub.prototype.setState = function () {}
+  window.React = {
+    createElement: makeElement,
+    Fragment: 'fragment',
+    Component: ComponentStub,
+    memo: function (fn) { return fn },
+    useState: function (init) { return [typeof init === 'function' ? init() : init, function () {}] },
+    useRef: function (value) { return { current: value } },
+    useEffect: function () {},
+    useMemo: function (fn) { try { return fn() } catch (error) { return undefined } },
+    useCallback: function (fn) { return fn },
+    useSyncExternalStore: function () { return undefined },
+  }
+  window.ReactDOM = {
+    createPortal: function (node) { return node },
+  }
+
+  // 离线 fixture：状态只用于预览页自己的静态假数据；插件保持零网络请求。
+  window.__dshImFixture = {
+    platforms: [
+      { platform: 'telegram', label: 'Telegram', description: 'Telegram 机器人（Bot Token）', implemented: true, fields: [{ key: 'token', label: 'Bot Token', secret: true }], accountCount: 1, onlineCount: 1 },
+      { platform: 'feishu', label: '飞书', description: '飞书自建机器人（App ID / App Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'lark', label: 'Lark', description: 'Lark 自建机器人（App ID / App Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'dingtalk', label: '钉钉', description: '钉钉机器人（Client ID / Client Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'wecom', label: '企业微信', description: '企业微信智能机器人（Bot ID / Secret）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'weixin', label: '微信', description: '微信 iLink（仅私聊）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'qq', label: 'QQ', description: 'QQ 开放平台机器人', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'discord', label: 'Discord', description: 'Discord 机器人（Bot Token）', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+      { platform: 'slack', label: 'Slack', description: 'Slack 应用机器人', implemented: false, fields: [], accountCount: 0, onlineCount: 0 },
+    ],
+    accounts: [
+      { id: 'telegram_ab12cd34ef56', platform: 'telegram', label: 'Pony · Telegram', online: true, receiveEnabled: true, enabled: true, status: 'long-poll 已连接', assistant: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'medium' }, cwd: '~/demo/repo', permission: 'default', agentPreset: 'standard', commandPermissions: { dm: { enabled: true }, group: { enabled: true } }, privateAccess: 'approved', sendMode: 'queue' },
+    ],
+    pending: [
+      { accountId: 'telegram_ab12cd34ef56', userId: '123456789', username: 'Pony', time: Date.now() - 60000 },
+    ],
+    sessions: [
+      { sessionId: 'im:telegram_ab12cd34ef56:dm:1710000000000:123456789', accountId: 'telegram_ab12cd34ef56', kind: 'dm', chatId: '123456789', title: 'Pony · 私聊', updatedAt: new Date(Date.now() - 120000).toISOString(), muted: false, detached: false },
+      { sessionId: 'im:telegram_ab12cd34ef56:group:1710000000000:-100200300', accountId: 'telegram_ab12cd34ef56', kind: 'group', chatId: '-100200300', title: '发布群', updatedAt: new Date(Date.now() - 3600000).toISOString(), muted: true, detached: false },
+      { sessionId: 'im:feishu_ff00aa11bb22:dm:1710000000000:ou_123', accountId: 'feishu_ff00aa11bb22', kind: 'dm', chatId: 'ou_123', title: '飞书 · 私聊', updatedAt: new Date(Date.now() - 86400000).toISOString(), muted: false, detached: true },
+    ],
+    defaults: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'medium', cwd: '~/demo/repo', permission: 'default', agentPreset: 'standard', commandPermissions: { dm: { enabled: true }, group: { enabled: true } }, privateAccess: 'approved', sendMode: 'queue' },
+    contractVersion: 1,
+  }
+  window.fetch = function () {
+    return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ ok: true, value: window.__dshImFixture }) } })
+  }
+})()
+</script>
+<script src="lib/client.js" onerror="window.__dshImScriptError = true"></script>
+<script>
+(function () {
+  'use strict'
+
+  var NS = 'dsh-im'
+  var dictionaries = {}
+  var slots = []
+  var styleInjected = false
+  var noop = function () {}
+  var element = function (type, props) {
+    return { type: type, props: props || {}, children: Array.prototype.slice.call(arguments, 2) }
+  }
+  var safeEffect = function (fn) {
+    try {
+      var out = fn()
+      return typeof out === 'function' ? out : noop
+    } catch (error) {
+      return noop
+    }
+  }
+  var ctx = {
+    effect: safeEffect,
+    interval: function () { return noop },
+    timeout: function () { return noop },
+    get: function () { return undefined },
+    inject: function (names, callback) { try { callback(Object.assign({}, ctx)) } catch (error) {} return noop },
+    on: function () { return noop },
+    locale: {
+      register: function (namespace, value) { dictionaries[namespace] = value; return noop },
+      bind: function (namespace) { return function (key) { return text(namespace, key) } },
+      subscribe: function () { return noop },
+      current: function () { return currentLang() },
+    },
+    slots: {
+      inject: function (name, callback) { try { callback() } catch (error) { report('slot ' + name + ': ' + error.message) } return noop },
+      register: function (options, component) { slots.push({ options: options, component: component }); return noop },
+      entriesOfSlot: function () { return [] },
+      subscribe: function () { return noop },
+      renderSlot: function () { return null },
+    },
+    theme: { getTheme: function () { return document.body.getAttribute('data-theme') }, subscribe: function () { return noop } },
+    settings: { register: function () { return noop } },
+  }
+  var reportErrors = []
+  function report(message) { reportErrors.push(String(message)) }
+
+  function currentLang() { return document.body.getAttribute('data-lang') === 'en' ? 'en' : 'zh' }
+  function text(namespace, key, vars) {
+    var dict = dictionaries[namespace] || {}
+    var source = dict[currentLang()] || dict.zh || {}
+    var value = source[key]
+    if (value == null) value = key
+    if (vars) Object.keys(vars).forEach(function (name) { value = value.split('{' + name + '}').join(String(vars[name])) })
+    return value
+  }
+  function T(key, vars) { return text(NS, key, vars) }
+
+  // ---------------------------------------------------------------- 加载 bundle
+  var definition = window.__dshImHarness && window.__dshImHarness.definition
+  var requireStub = function (name) {
+    if (name === 'react') return window.React
+    if (name === 'react-dom') return window.ReactDOM
+    return new Proxy({}, { get: function () { return element } })
+  }
+  if (definition && typeof definition.factory === 'function') {
+    try {
+      var plugin = definition.factory(requireStub)
+      if (plugin && typeof plugin.apply === 'function') plugin.apply(ctx)
+      styleInjected = document.getElementById('dsh-im-style') != null
+    } catch (error) {
+      report('apply: ' + (error && error.message ? error.message : error))
+    }
+  } else if (window.__dshImScriptError) {
+    report('lib/client.js 加载失败：请确认 test-render.html 与 lib/ 在同一目录，且不是被浏览器拦截的 file:// 子资源')
+  } else {
+    report('lib/client.js 没有通过 window.__ModuleLoader__.load 注册')
+  }
+
+  // ---------------------------------------------------------------- 极简元素树渲染器（只用于无状态组件）
+  function renderNode(node) {
+    if (node == null || node === false || node === true) return document.createTextNode('')
+    if (typeof node === 'string' || typeof node === 'number') return document.createTextNode(String(node))
+    if (Array.isArray(node)) {
+      var frag = document.createDocumentFragment()
+      node.forEach(function (child) { frag.appendChild(renderNode(child)) })
+      return frag
+    }
+    if (typeof node === 'object' && typeof node.type === 'function') return renderNode(node.type(node.props))
+    if (typeof node === 'object' && typeof node.type === 'string') {
+      var dom = document.createElement(node.type)
+      var props = node.props || {}
+      Object.keys(props).forEach(function (key) {
+        var value = props[key]
+        if (value == null || value === false) return
+        if (key === 'className') dom.setAttribute('class', String(value))
+        else if (key === 'style' && typeof value === 'object') Object.assign(dom.style, value)
+        else if (key.slice(0, 2) === 'on' && typeof value === 'function') return
+        else if (key === 'children') return
+        else if (value === true) dom.setAttribute(key, '')
+        else dom.setAttribute(key, String(value))
+      })
+      var kids = (node.children || []).concat(props.children == null ? [] : [props.children])
+      kids.forEach(function (child) { dom.appendChild(renderNode(child)) })
+      return dom
+    }
+    return document.createTextNode('')
+  }
+  function findSlot(name) {
+    for (var i = 0; i < slots.length; i += 1) if (slots[i].options && slots[i].options.name === name) return slots[i]
+    return null
+  }
+
+  // ---------------------------------------------------------------- harness 区
+  function buildSlotsTable() {
+    var table = document.createElement('table')
+    table.className = 'tbl'
+    var head = document.createElement('tr')
+    ;['name', 'id / key', 'order', 'label', 'component'].forEach(function (label) {
+      var th = document.createElement('th')
+      th.textContent = label
+      head.appendChild(th)
+    })
+    table.appendChild(head)
+    slots.forEach(function (entry) {
+      var options = entry.options || {}
+      var row = document.createElement('tr')
+      ;[options.name, options.id || options.key || '—', options.order == null ? '—' : String(options.order),
+        typeof options.label === 'function' ? 'thunk' : '—', typeof entry.component === 'function' ? 'fn' : '—'].forEach(function (value) {
+        var cell = document.createElement('td')
+        cell.textContent = String(value)
+        row.appendChild(cell)
+      })
+      table.appendChild(row)
+    })
+    document.getElementById('slotsTable').replaceChildren(table)
+    var chips = document.getElementById('slotChips')
+    chips.replaceChildren()
+    slots.forEach(function (entry) {
+      var chip = document.createElement('span')
+      chip.className = 'chip'
+      chip.textContent = entry.options && entry.options.name
+      chips.appendChild(chip)
+    })
+  }
+  function buildI18n() {
+    var dict = dictionaries[NS]
+    var zhKeys = Object.keys((dict && dict.zh) || {})
+    var enKeys = Object.keys((dict && dict.en) || {})
+    var missing = zhKeys.filter(function (key) { return enKeys.indexOf(key) === -1 }).length +
+      enKeys.filter(function (key) { return zhKeys.indexOf(key) === -1 }).length
+    var box = document.getElementById('i18nInfo')
+    box.replaceChildren()
+    var lines = [
+      ['NS', NS],
+      ['键数量', String(zhKeys.length) + ' / ' + String(enKeys.length)],
+      ['zh/en 一致', missing === 0 ? '是' : '否（' + missing + '）'],
+      ['示例', zhKeys.slice(0, 3).map(function (key) { return key + ' = ' + T(key) }).join(' · ')],
+    ]
+    var table = document.createElement('table')
+    table.className = 'tbl'
+    lines.forEach(function (pair) {
+      var row = document.createElement('tr')
+      var th = document.createElement('th')
+      th.textContent = pair[0]
+      var td = document.createElement('td')
+      td.textContent = pair[1]
+      row.appendChild(th)
+      row.appendChild(td)
+      table.appendChild(row)
+    })
+    box.appendChild(table)
+    var chips = document.createElement('div')
+    chips.className = 'chips'
+    var yes = document.createElement('span')
+    yes.className = 'chip'
+    yes.textContent = styleInjected ? '样式已注入' : '样式未注入'
+    chips.appendChild(yes)
+    box.appendChild(chips)
+  }
+  function buildIcons() {
+    var row = document.getElementById('iconRow')
+    row.replaceChildren()
+    var iconSlot = findSlot('sidebar.panellist')
+    var badgeSlot = findSlot('sidebar.session.row.leading')
+    var cases = [
+      [iconSlot, { size: 20, active: true }, 'sidebar.panellist · 20px'],
+      [iconSlot, { size: 18, active: false }, 'sidebar.panellist · 18px'],
+      [badgeSlot, { sessionId: 'im:telegram_ab12cd34ef56:dm:1710000000000:123456789' }, 'row.leading · telegram'],
+      [badgeSlot, { sessionId: 'im:feishu_ff00aa11bb22:group:1710000000000:chat' }, 'row.leading · feishu'],
+      [badgeSlot, { sessionId: 'regular-session' }, 'row.leading · 非 IM（空）'],
+    ]
+    cases.forEach(function (item) {
+      var slot = item[0]
+      var cell = document.createElement('div')
+      cell.className = 'iconcell'
+      var stage = document.createElement('div')
+      if (slot && typeof slot.component === 'function') {
+        try { stage.appendChild(renderNode(slot.component(item[1]))) } catch (error) { report('render: ' + error.message) }
+      }
+      cell.appendChild(stage)
+      var caption = document.createElement('span')
+      caption.className = 'capp'
+      caption.textContent = item[2]
+      cell.appendChild(caption)
+      row.appendChild(cell)
+    })
+  }
+
+  // ---------------------------------------------------------------- 静态预览（假数据）
+  function el(tag, className, children) {
+    var node = document.createElement(tag)
+    if (className) node.className = className
+    if (children != null) {
+      if (Array.isArray(children)) {
+        children.forEach(function (child) { if (child != null) node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child) })
+      } else {
+        node.appendChild(typeof children === 'string' ? document.createTextNode(children) : children)
+      }
+    }
+    return node
+  }
+  function btn(label, variant) {
+    return el('button', 'imc-btn' + (variant ? ' imc-btn-' + variant : ''), label)
+  }
+  function tag(label, tone) {
+    return el('span', 'imc-tag' + (tone ? ' imc-tag-' + tone : ''), label)
+  }
+  function mark(letter, size) {
+    var node = el('span', 'imc-mark', letter)
+    node.setAttribute('aria-hidden', 'true')
+    if (size) { node.style.width = size + 'px'; node.style.height = size + 'px'; node.style.lineHeight = size + 'px'; node.style.fontSize = (size >= 26 ? 12 : 11) + 'px' }
+    return node
+  }
+  function toggleSwitch(on) {
+    var node = el('button', 'imc-switch' + (on ? ' imc-on' : ''), el('i'))
+    node.type = 'button'
+    node.setAttribute('role', 'switch')
+    node.setAttribute('aria-checked', on ? 'true' : 'false')
+    node.addEventListener('click', function () {
+      var next = !node.classList.contains('imc-on')
+      node.classList.toggle('imc-on', next)
+      node.setAttribute('aria-checked', next ? 'true' : 'false')
+    })
+    return node
+  }
+  function field(label, value, placeholder) {
+    var wrap = el('label', 'imc-field', [el('span', 'imc-flabel', label)])
+    var input = el('input', 'imc-input')
+    input.type = 'text'
+    input.value = value || ''
+    if (placeholder) input.placeholder = placeholder
+    wrap.appendChild(input)
+    return wrap
+  }
+  function selectField(label, options, value) {
+    var wrap = el('label', 'imc-field', [el('span', 'imc-flabel', label)])
+    var select = el('select', 'imc-select')
+    options.forEach(function (option) {
+      var node = el('option', null, option[1])
+      node.value = option[0]
+      if (option[0] === value) node.selected = true
+      select.appendChild(node)
+    })
+    wrap.appendChild(select)
+    return wrap
+  }
+  var MARKS = { telegram: 'T', feishu: 'F', lark: 'L', dingtalk: 'K', wecom: 'W', weixin: 'X', qq: 'Q', discord: 'D', slack: 'S' }
+  function platformCard(meta) {
+    var card = el('div', 'imc-pcard' + (meta.implemented ? '' : ' imc-pcard-soon'))
+    card.appendChild(el('div', 'imc-pcard-top', [mark(MARKS[meta.platform] || 'I', 26), el('span', 'imc-pname', meta.label), meta.implemented ? null : tag(T('platforms.soon'), 'neutral')]))
+    if (meta.description) card.appendChild(el('div', 'imc-pdesc', meta.description))
+    card.appendChild(el('div', 'imc-pmeta', [el('span', null, T('platforms.accounts', { n: meta.accountCount })), meta.accountCount ? el('span', 'imc-dot', '·') : null, meta.accountCount ? el('span', null, T('platforms.online', { n: meta.onlineCount })) : null]))
+    var addButton = btn(T('platforms.add'), meta.implemented ? 'primary' : null)
+    if (!meta.implemented) { addButton.disabled = true; addButton.title = T('platforms.soonHint') }
+    card.appendChild(el('div', 'imc-pcard-foot', [addButton]))
+    if (!meta.implemented) card.appendChild(el('div', 'imc-phint', T('platforms.soonHint')))
+    return card
+  }
+  function buildSettingsPreview() {
+    var root = document.getElementById('settingsPreview')
+    root.replaceChildren()
+    var settings = el('div', 'imc-settings')
+    settings.appendChild(el('div', 'imc-head', [
+      el('div', 'imc-head-text', [el('div', 'imc-title', T('settings.title')), el('div', 'imc-sub', T('settings.desc'))]),
+      el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost')]),
+    ]))
+    var platformSection = el('div', 'imc-card')
+    platformSection.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('platforms.title')), el('span', 'imc-card-desc', T('platforms.desc'))]))
+    var grid = el('div', 'imc-grid')
+    ;(window.__dshImFixture.platforms || []).slice(0, 6).forEach(function (meta) { grid.appendChild(platformCard(meta)) })
+    platformSection.appendChild(grid)
+    settings.appendChild(platformSection)
+
+    var accountsCard = el('div', 'imc-card')
+    accountsCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('accounts.title')), el('span', 'imc-card-desc', '')]))
+    var accounts = el('div', 'imc-accounts')
+    ;(window.__dshImFixture.accounts || []).forEach(function (account) {
+      var row = el('div', 'imc-account imc-selected', [
+        mark(MARKS[account.platform] || 'T', 26),
+        el('div', 'imc-rowmain', [
+          el('div', 'imc-rowhead', [el('button', 'imc-labelbtn', account.label), tag(T('account.online'), 'success')]),
+          el('div', 'imc-rowmeta', [
+            el('span', 'imc-ellipsis', T('accounts.assistant', { provider: account.assistant.provider, model: account.assistant.model })),
+            el('span', 'imc-ellipsis imc-mono', T('accounts.cwd', { cwd: account.cwd })),
+            el('span', 'imc-ellipsis', account.status),
+          ]),
+        ]),
+        el('div', 'imc-rowactions', [
+          el('span', 'imc-inline-switch', [el('span', 'imc-inline-label', T('account.receive')), toggleSwitch(true)]),
+          btn(T('account.settings'), 'ghost'),
+          btn(T('account.diagnose'), 'ghost'),
+          btn(T('account.reconnect'), 'ghost'),
+          btn(T('account.remove'), 'ghost'),
+        ]),
+      ])
+      accounts.appendChild(row)
+    })
+    accountsCard.appendChild(accounts)
+    settings.appendChild(accountsCard)
+
+    var pendingCard = el('div', 'imc-card')
+    pendingCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('pending.title')), el('span', 'imc-card-desc', T('pending.desc'))]))
+    var pendings = el('div', 'imc-pendings')
+    ;(window.__dshImFixture.pending || []).forEach(function (item) {
+      pendings.appendChild(el('div', 'imc-pending', [
+        el('div', 'imc-rowmain', [
+          el('div', 'imc-rowhead', [el('span', 'imc-pending-who', item.username || item.userId)]),
+          el('div', 'imc-rowmeta', [el('span', null, T('pending.from', { who: 'Pony 的 Telegram' }))]),
+        ]),
+        el('div', 'imc-rowactions', [btn(T('pending.approve'), 'primary'), btn(T('pending.deny'), 'ghost')]),
+      ]))
+    })
+    pendingCard.appendChild(pendings)
+    settings.appendChild(pendingCard)
+
+    var defaultsCard = el('div', 'imc-card')
+    defaultsCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('defaults.title')), el('span', 'imc-card-desc', T('defaults.desc'))]))
+    var defaults = window.__dshImFixture.defaults
+    ;[
+      ['defaults.provider', defaults.provider, 'placeholder.provider'],
+      ['defaults.model', defaults.model, 'placeholder.model'],
+      ['defaults.cwd', defaults.cwd, 'placeholder.cwd'],
+    ].forEach(function (item) {
+      defaultsCard.appendChild(el('div', 'imc-kvrow', [el('span', 'imc-kn', T(item[0])), field('', item[1], T(item[2]))]))
+    })
+    defaultsCard.appendChild(el('div', 'imc-kvrow', [
+      el('span', 'imc-kn', T('defaults.sendMode')),
+      selectField('', [[defaults.sendMode, T('option.sendQueue')]], defaults.sendMode),
+    ]))
+    defaultsCard.appendChild(el('div', 'imc-kvrow', [
+      el('span', 'imc-kn', T('defaults.commandDm')),
+      el('span', 'imc-kd', T('defaults.commandDmHint')),
+      toggleSwitch(true),
+    ]))
+    settings.appendChild(defaultsCard)
+    root.appendChild(settings)
+  }
+
+  function buildPanelPreview() {
+    var root = document.getElementById('panelPreview')
+    root.replaceChildren()
+    var panel = el('div', 'imc-panel')
+    panel.appendChild(el('div', 'imc-head', [
+      el('div', 'imc-head-text', [el('div', 'imc-title', T('panel.title')), el('div', 'imc-sub', T('panel.desc'))]),
+      el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost'), btn(T('panel.openSettings'), 'primary')]),
+    ]))
+    var groups = { telegram: [], feishu: [] }
+    ;(window.__dshImFixture.sessions || []).forEach(function (session) {
+      var platform = String(session.accountId || '').split('_')[0]
+      if (!groups[platform]) groups[platform] = []
+      groups[platform].push(session)
+    })
+    Object.keys(groups).forEach(function (platform) {
+      var group = groups[platform]
+      if (!group.length) return
+      var host = el('div', 'imc-pgroup')
+      host.appendChild(el('div', 'imc-pgroup-head', [el('span', 'imc-pgroup-name', platform === 'feishu' ? '飞书' : 'Telegram'), el('span', 'imc-pgroup-count', T('panel.groupCount', { n: group.length }))]))
+      group.forEach(function (session) {
+        var row = el('button', 'imc-srow', [
+          el('span', 'imc-rowmark', MARKS[platform] || 'I'),
+          el('span', 'imc-srow-main', [
+            el('span', 'imc-srow-title', session.title || session.chatId),
+            el('span', 'imc-srow-meta', (session.kind === 'group' ? T('kind.group') : T('kind.dm')) + ' · ' + T('time.daysAgo', { n: 1 })),
+          ]),
+          session.muted ? tag(T('session.muted'), 'neutral') : null,
+          session.detached ? tag(T('session.detached'), 'warn') : null,
+        ])
+        row.type = 'button'
+        host.appendChild(row)
+      })
+      panel.appendChild(host)
+    })
+    var hint = el('div', 'imc-hint', T('panel.settingsHint'))
+    panel.appendChild(hint)
+    root.appendChild(panel)
+  }
+
+  // ---------------------------------------------------------------- 主题 / 语言
+  function renderAll() {
+    document.getElementById('barTitle').textContent = T('settings.title') + ' · 离线 UI 预览'
+    document.getElementById('barNote').textContent = '假数据 · 不联网 · 不依赖宿主 · 浅/深色 × 中/英'
+    document.getElementById('themeBtn').textContent = document.body.getAttribute('data-theme') === 'dark' ? '浅色' : '深色'
+    document.getElementById('langBtn').textContent = currentLang() === 'zh' ? 'English' : '中文'
+    buildSlotsTable()
+    buildI18n()
+    buildIcons()
+    buildSettingsPreview()
+    buildPanelPreview()
+    updateStatus()
+  }
+  function updateStatus() {
+    var dict = dictionaries[NS] || {}
+    var zhKeys = Object.keys(dict.zh || {})
+    var enKeys = Object.keys(dict.en || {})
+    var consistent = zhKeys.length > 0 && zhKeys.length === enKeys.length
+    var errors = (window.__dshImConsoleErrors || []).length + reportErrors.length
+    var status = document.getElementById('status')
+    status.replaceChildren()
+    ;[
+      ['槽位 ', String(slots.length) + ' 个'],
+      ['i18n ', String(zhKeys.length) + ' 键' + (consistent ? ' ✓' : ' ✗')],
+      ['样式 ', styleInjected ? '已注入' : '未注入'],
+      ['控制台错误 ', String(errors) + (errors === 0 ? ' ✓' : ' ✗')],
+    ].forEach(function (pair) {
+      var span = document.createElement('span')
+      span.className = 'bar-status'
+      span.style.marginRight = '12px'
+      span.appendChild(document.createTextNode(pair[0]))
+      var b = document.createElement('b')
+      b.textContent = pair[1]
+      if (pair[1].indexOf('✓') >= 0) b.className = 'ok'
+      if (pair[1].indexOf('✗') >= 0) b.className = 'bad'
+      span.appendChild(b)
+      status.appendChild(span)
+    })
+    var errList = document.getElementById('errList')
+    var all = (window.__dshImConsoleErrors || []).concat(reportErrors)
+    errList.textContent = all.length ? '错误：\n' + all.join('\n') : ''
+  }
+  // 允许用 hash 指定初始外观：test-render.html#theme=dark&lang=en
+  ;(function applyQuery () {
+    var query = {}
+    try {
+      var raw = String(location.hash || '').replace(/^#/, '') + '&' + String(location.search || '').replace(/^\?/, '')
+      raw.split('&').forEach(function (pair) {
+        var index = pair.indexOf('=')
+        if (index > 0) query[pair.slice(0, index)] = decodeURIComponent(pair.slice(index + 1))
+      })
+    } catch (error) { query = {} }
+    if (query.theme === 'dark') document.body.setAttribute('data-theme', 'dark')
+    if (query.lang === 'en') document.body.setAttribute('data-lang', 'en')
+  })()
+
+  document.getElementById('themeBtn').addEventListener('click', function () {
+    document.body.setAttribute('data-theme', document.body.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
+    renderAll()
+  })
+  document.getElementById('langBtn').addEventListener('click', function () {
+    document.body.setAttribute('data-lang', currentLang() === 'zh' ? 'en' : 'zh')
+    renderAll()
+  })
+  renderAll()
+})()
+</script>
+</body>
+</html>

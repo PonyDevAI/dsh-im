@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # npm run check = node --check（lib/**）+ i18n 键一致性 + privacy 门禁 + 截图来源门禁
+      - name: Gates (syntax + i18n + privacy + screenshots)
+        run: npm run check
+
+      - name: Offline smoke (no network)
+        run: npm run smoke
+
+      - name: Telegram unit tests
+        run: node --test scripts/test-telegram.mjs
+
+      - name: Package contents
+        run: npm pack --dry-run

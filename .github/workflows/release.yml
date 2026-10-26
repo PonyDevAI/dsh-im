@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify tag matches package version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "tag $TAG != package.json $PKG" >&2
+            exit 1
+          fi
+
+      # 发布前跑与 CI 相同的门禁：语法 + i18n + privacy + 截图来源 + 离线 smoke + Telegram 单测
+      - name: Gates (syntax + i18n + privacy + screenshots)
+        run: npm run check
+
+      - name: Offline smoke (no network)
+        run: npm run smoke
+
+      - name: Telegram unit tests
+        run: node --test scripts/test-telegram.mjs
+
+      # Trusted Publishing（OIDC）：无需 NPM_TOKEN，凭 GitHub Actions 工作流身份直接发布。
+      # 前提：npm 包设置 → Trusted Publisher 已按下列身份配置（见 RELEASE.md）：
+      #   Organization or user: PonyDevAI
+      #   Repository: dsh-im
+      #   Workflow filename: release.yml
+      # 版本已存在则跳过（幂等，重跑安全）。
+      - name: Publish to npm (OIDC trusted publishing)
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VER="$(node -p "require('./package.json').version")"
+          if npm view "$NAME@$VER" version >/dev/null 2>&1; then
+            echo "$NAME@$VER already published, skipping npm publish"
+          else
+            npm publish --access public --provenance
+          fi
+
+      - name: Extract release notes from CHANGELOG
+        run: node scripts/release-notes.mjs /tmp/release-notes.md
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists, skipping"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file /tmp/release-notes.md
+          fi

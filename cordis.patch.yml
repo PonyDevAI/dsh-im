@@ -1,0 +1,10 @@
+# 把 IM 助理插入 profile。
+- insert:
+    - id: im
+      name: '@ponydev/dsh-im'
+      config:
+        stateDir: ''
+        cwd: ''
+        mergeTimeoutSecs: 3
+        provider: ''
+        model: ''
