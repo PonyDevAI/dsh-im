@@ -916,3 +916,241 @@ test('日志不含平台正文', async () => {
   assert.equal(logs.some((line) => line.includes('这是回复正文')), false)
   await adapter.stop()
 })
+
+// ---------------------------------------------------------------- M5 长文渲染
+
+const cpLen = (value) => [...String(value ?? '')].length
+const chatCalls = (harness) => harness.api('chat.postMessage')
+
+/** 断言每个 block 都是 section 且 ≤3000，返回 section 文本数组。 */
+function sectionsOf (call) {
+  assert.ok(call.body.blocks, '长文消息应带 blocks')
+  assert.ok(call.body.blocks.every((block) => block.type === 'section'), '只应包含 section block')
+  const sections = call.body.blocks.map((block) => block.text.text)
+  for (const section of sections) {
+    assert.ok(cpLen(section) <= 3000, `section 超过 3000 字符（${cpLen(section)}）`)
+  }
+  return sections
+}
+
+/** 围栏是否配对：每个 section 内的围栏行数必须为偶数（不能有悬空围栏）。 */
+function assertBalancedFences (sections) {
+  for (const section of sections) {
+    const fenceLines = section.split('\n').filter((line) => /^\s{0,3}(`{3,}|~{3,})/.test(line))
+    if (fenceLines.length === 0) continue
+    assert.equal(fenceLines.length % 2, 0, `section 存在悬空围栏：${section.slice(0, 40)}…`)
+  }
+}
+
+test('M5 短消息（≤3000）保持单条 text，不带 blocks', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  // 正好 3000（无 Markdown 语法，转换后长度不变）→ 仍走 text
+  await adapter.send('C123~1700000000.000400', 'a'.repeat(3000))
+  const call = chatCalls(harness).at(-1)
+  assert.equal(call.body.blocks, undefined, '≤3000 不带 blocks')
+  assert.equal(cpLen(call.body.text), 3000)
+  assert.equal(call.body.thread_ts, '1700000000.000400')
+  await adapter.stop()
+})
+
+test('M5 长消息（>3000）→ section 分块 + fallback text，thread_ts 保留', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const text = `${'甲'.repeat(2500)}\n\n${'乙'.repeat(2500)}`
+  await adapter.send('C123~1700000000.000400', text)
+  const call = chatCalls(harness).at(-1)
+  const sections = sectionsOf(call)
+  assert.equal(sections.length, 2, '两段各成一块')
+  assert.match(sections[0], /^甲+$/)
+  assert.match(sections[1], /^乙+$/)
+  assert.equal(call.body.thread_ts, '1700000000.000400', 'blocks 消息仍带 thread_ts')
+  assert.equal(call.body.mrkdwn, true)
+  assert.ok(typeof call.body.text === 'string' && call.body.text.length > 0, '必须有 fallback text')
+  assert.ok(cpLen(call.body.text) <= 3000, 'fallback text ≤3000')
+  assert.match(call.body.text, /甲/)
+  await adapter.stop()
+})
+
+test('M5 长消息在私聊里不带 thread_ts', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  await adapter.send('D123', 'a'.repeat(3200))
+  const call = chatCalls(harness).at(-1)
+  assert.ok(call.body.blocks.length >= 2)
+  assert.equal('thread_ts' in call.body, false)
+  await adapter.stop()
+})
+
+test('M5 边界：3001 字符 → 两块 section（3000 + 1）', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  await adapter.send('D123', 'a'.repeat(3001))
+  const sections = sectionsOf(chatCalls(harness).at(-1))
+  assert.equal(sections.length, 2)
+  assert.equal(cpLen(sections[0]), 3000)
+  assert.equal(cpLen(sections[1]), 1)
+  await adapter.stop()
+})
+
+test('M5 代码围栏不被切断（短围栏整体留在同一块）', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const intro = `前言 ${'x'.repeat(2400)}`
+  const code = '```js\nconst a = 1\nconst b = 2\n```'
+  const outro = `结尾 ${'y'.repeat(2400)}`
+  await adapter.send('D123', `${intro}\n${code}\n${outro}`)
+  const sections = sectionsOf(chatCalls(harness).at(-1))
+  assert.ok(sections.length >= 2)
+  assertBalancedFences(sections)
+  // 两行代码在同一个 section 里，且围栏完整
+  const codeSection = sections.find((section) => section.includes('const a = 1'))
+  assert.ok(codeSection)
+  assert.ok(codeSection.includes('const b = 2'))
+  assert.ok(codeSection.includes('```js'))
+  assert.match(codeSection.trimEnd(), /```$/)
+  // 正文顺序保留
+  const joined = sections.join('\n')
+  assert.ok(joined.indexOf('前言') < joined.indexOf('const a = 1'))
+  assert.ok(joined.indexOf('const a = 1') < joined.indexOf('结尾'))
+  await adapter.stop()
+})
+
+test('M5 超长代码围栏：按块重新开闭，内容完整且每块 ≤3000', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const bodyLines = Array.from({ length: 120 }, (_, index) => `line_${index}_${'z'.repeat(40)}`)
+  const text = `前文\n\`\`\`text\n${bodyLines.join('\n')}\n\`\`\`\n后文`
+  await adapter.send('D123', text)
+  const sections = sectionsOf(chatCalls(harness).at(-1))
+  assert.ok(sections.length >= 3, '超长围栏应拆成多块')
+  assertBalancedFences(sections)
+  // 把所有围栏块的内层内容按顺序拼回来，应与原始代码行完全一致
+  const inner = sections
+    .filter((section) => section.includes('line_'))
+    .map((section) => section.split('\n').slice(1, -1).join('\n'))
+    .join('\n')
+  for (const line of bodyLines) assert.ok(inner.includes(line), `缺少代码行 ${line.slice(0, 12)}`)
+  await adapter.stop()
+})
+
+test('M5 段落优先：不在段落中间切（空行处断开）', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const para1 = `P1 ${'a'.repeat(1800)}`
+  const para2 = `P2 ${'b'.repeat(1800)}`
+  const para3 = `P3 ${'c'.repeat(1800)}`
+  await adapter.send('D123', `${para1}\n\n${para2}\n\n${para3}`)
+  const sections = sectionsOf(chatCalls(harness).at(-1))
+  assert.equal(sections.length, 3)
+  assert.match(sections[0], /^P1 /)
+  assert.match(sections[1], /^P2 /)
+  assert.match(sections[2], /^P3 /)
+  // 每段都完整（没有被从中间截断）
+  assert.equal(sections[0], para1)
+  assert.equal(sections[1], para2)
+  assert.equal(sections[2], para3)
+  await adapter.stop()
+})
+
+test('M5 >50 blocks：拆成多条消息，每条 ≤50 block 且逐条带 thread_ts', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  // 60 行、每行 2000 字符（不空行）→ 每行独立成 section
+  const lines = Array.from({ length: 60 }, (_, index) => `L${index}_${'q'.repeat(1990)}`)
+  await adapter.send('C123~1700000000.000400', lines.join('\n'))
+  const calls = chatCalls(harness)
+  assert.equal(calls.length, 2, '60 块拆成 2 条消息（50 + 10）')
+  assert.equal(calls[0].body.blocks.length, 50)
+  assert.equal(calls[1].body.blocks.length, 10)
+  for (const call of calls) {
+    assert.equal(call.body.thread_ts, '1700000000.000400')
+    assert.ok(cpLen(call.body.text) <= 3000, '每条的 fallback ≤3000')
+    assert.equal(call.body.mrkdwn, true)
+  }
+  sectionsOf(calls[0])
+  sectionsOf(calls[1])
+  await adapter.stop()
+})
+
+test('M5 长文差错分类：400 invalid_blocks / 429 → DeliveryRejected，且不降级重发', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const longText = 'a'.repeat(3200)
+
+  harness.behaviors.api = (method) => method === 'chat.postMessage'
+    ? apiReply({ ok: false, error: 'invalid_blocks' }, { status: 400 })
+    : undefined
+  await assert.rejects(adapter.send('D123', longText), (error) => {
+    assert.ok(error instanceof DeliveryRejected)
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+  assert.equal(chatCalls(harness).length, 1, '400 不降级重发纯文本')
+
+  harness.behaviors.api = (method) => method === 'chat.postMessage'
+    ? apiReply({ ok: false, error: 'ratelimited' }, { status: 429, headers: { 'retry-after': '3' } })
+    : undefined
+  await assert.rejects(adapter.send('D123', 'b'.repeat(3200)), (error) => {
+    assert.ok(error instanceof DeliveryRejected)
+    assert.equal(error.retryAfterMs, 3000)
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+
+  harness.behaviors.api = (method) => method === 'chat.postMessage'
+    ? apiReply({ ok: false, error: 'internal_error' }, { status: 500 })
+    : undefined
+  await assert.rejects(adapter.send('D123', 'c'.repeat(3200)), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false)
+    assert.match(error.message, /送达未知/)
+    return true
+  })
+  await adapter.stop()
+})
+
+test('M5 部分送达：后续消息失败时不报 DeliveryRejected（避免自动重发刷屏）', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  await adapter.start()
+  const lines = Array.from({ length: 60 }, (_, index) => `L${index}_${'q'.repeat(1990)}`)
+  let callCount = 0
+  harness.behaviors.api = (method) => {
+    if (method !== 'chat.postMessage') return undefined
+    callCount += 1
+    if (callCount === 2) return apiReply({ ok: false, error: 'internal_error' }, { status: 500 })
+    return undefined
+  }
+  await assert.rejects(adapter.send('D123', lines.join('\n')), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false, '部分送达必须按送达未知处理')
+    assert.match(error.message, /1\/2/)
+    assert.match(error.message, /送达未知/)
+    return true
+  })
+  assert.equal(chatCalls(harness).length, 2, '失败后不再发第三条')
+  await adapter.stop()
+})
+
+test('M5 安全：日志只记长度/块数，不含正文；token 仍脱敏', async () => {
+  const harness = createHarness()
+  const logs = []
+  const adapter = makeAdapter(harness, { log: (line) => logs.push(line) })
+  await adapter.start()
+  const marker = 'M5_SECRET_BODY_MARKER'
+  await adapter.send('D123', `${marker} ${'x'.repeat(3200)}`)
+  assert.ok(logs.some((line) => /长文分块发送：length=\d+ blocks=\d+ messages=\d+/.test(line)), '只记长度/块数')
+  const text = JSON.stringify(logs)
+  assert.ok(!text.includes(marker), '日志不含正文')
+  assert.ok(!text.includes('x'.repeat(50)), '日志不含正文片段')
+  assert.ok(!text.includes(BOT_TOKEN) && !text.includes(APP_TOKEN))
+  await adapter.stop()
+})

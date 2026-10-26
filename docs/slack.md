@@ -15,7 +15,7 @@ M4 新增 Slack 渠道：**零第三方依赖**，只用 Node 内置 `fetch` + `
 | 群聊归属 | `addressed`：被 @（`app_mention` 或正文含 `<@bot>`），或该线程已参与过（后续跟进不需要再 @） |
 | 忽略项 | bot 自己、`message_changed` / `message_deleted` / `channel_join` 等其它子类型、`hidden` 消息、非 message/app_mention 事件 |
 | 附件 | 单条最多 8 个；图片 ≤10MB（魔数校验）、文件 ≤20MB；只从 `files.slack.com` 下载（带 Bearer，禁止重定向） |
-| 出站 | `chat.postMessage`（Block Kit 可选），`mrkdwn: true`、关闭链接/媒体展开；`chatId` 带线程时自动 `thread_ts` |
+| 出站 | `chat.postMessage`（Block Kit 可选），`mrkdwn: true`、关闭链接/媒体展开；`chatId` 带线程时自动 `thread_ts`；**长文（>3000）用 section 分块**（M5） |
 | 按钮 | `sendChoices` → Block Kit `section` + `actions`，按钮 `value = token`；`block_actions` 回调先 ack → `actionToken` |
 | 文件 | `sendFile` 两步上传：`files.getUploadURLExternal` → multipart 上传 → `files.completeUploadExternal`（可带 `channel_id` / `thread_ts`），≤20MB |
 | 状态表情 | `reactions.add`：处理中 👀（eyes）、成功 ✅（white_check_mark）、失败 ❌（x）、等待 🤔（thinking_face）；失败只记日志 |
@@ -94,6 +94,26 @@ M4 新增 Slack 渠道：**零第三方依赖**，只用 Node 内置 `fetch` + `
 
 > `ok:false` 但 HTTP 200 的响应（如 `invalid_auth`）按「送达未知」保守处理——只有明确 400/403/429 才自动重试。
 
+## 长文渲染（M5）
+
+`send(chatId, text)` 的签名不变，行为按转换后的长度分两种：
+
+| 转换后长度 | 发送方式 |
+|---|---|
+| ≤ 3000 字符 | 与之前完全一致：单条 `chat.postMessage`，`text` + 可选 `thread_ts` |
+| > 3000 字符 | Block Kit `section` 分块：**一次** `chat.postMessage` 发 `blocks`，`text` 仍带 fallback 纯文本摘要（≤3000），`thread_ts` 照常保留 |
+
+分块规则：
+
+- 每块 `section` ≤ **3000** 字符（平台硬限制）；优先在**空行（段落）**处切，其次在换行处切，最后才按码点硬切超长单行。
+- **不切断代码围栏**：短围栏整体留在同一个 section；单个围栏本身就超过 3000 时，按块**重新开闭**围栏（每块都是完整 fenced block，内容顺序不变），不会出现悬空围栏。
+- 单条消息最多 **50** 个 block；超过时拆成多条消息（每批 ≤50 block），每条各自带 `thread_ts` 与 fallback 摘要，并**逐条分类错误**。
+- 错误分类保持三态：400/403/429 → `DeliveryRejected`（429 带 `retryAfterMs`），5xx / 网络 → 普通 `Error`（送达未知）。**blocks 被拒（含 `invalid_blocks` 400）不会静默降级重发纯文本**，直接按拒收交给引擎提示用户。
+- 多条消息时如果**已经送达部分**后某条失败：不会报 `DeliveryRejected`（否则引擎自动重发整条会造成重复刷屏），而是按「送达未知」抛出并记一条「N/M 条已送达」日志，由用户/`/delivery retry` 决定是否重试。
+- 日志只记长度 / block 数 / 消息数（如 `长文分块发送：length=5200 blocks=2 messages=1`），**不记正文**；token 继续脱敏。
+
+> 按钮卡片（`sendChoices`）的分块逻辑独立、不受本改动影响；单条按钮卡片的 section 仍按 2900 字符切分。
+
 ## 按钮（`sendChoices`）
 
 - Block Kit：正文 `section`（每段 ≤2900 字符）+ `actions`（每行最多 5 个按钮）。
@@ -164,7 +184,7 @@ M4 新增 Slack 渠道：**零第三方依赖**，只用 Node 内置 `fetch` + `
 node --test scripts/test-slack.mjs
 ```
 
-**27 个用例**，全部用注入的假 `fetch` + 假 `WebSocket` 驱动，不触网、不读真实凭据：
+**38 个用例**，全部用注入的假 `fetch` + 假 `WebSocket` 驱动，不触网、不读真实凭据：
 
 - 纯函数：chatId 编解码、入站 mrkdwn 还原、Markdown → mrkdwn；
 - 契约/工厂、start 成功路径（凭证头、wss、hello）、token 前缀错、`auth.test` 鉴权失败、网络失败保留重连；
@@ -174,4 +194,7 @@ node --test scripts/test-slack.mjs
 - 按钮：`block_actions` ack 与 actionToken、`sendChoices` Block Kit payload（value=token）与收口移除按钮块、超 25 个按钮降级；
 - 出站：`chat.postMessage` payload（thread_ts/mrkdwn/unfurl）、Markdown 转换、429/400/403/5xx/网络分类与 token 脱敏；
 - 文件：两步上传 payload 与 multipart 字段、>20MB 本地拦截、上传地址域名校验、complete 失败分类；
-- 状态表情映射与失败降级、probe 各分支、脱敏（token / wss / 平台正文不进日志）。
+- 状态表情映射与失败降级、probe 各分支、脱敏（token / wss / 平台正文不进日志）；
+- M5 长文渲染：≤3000 仍单 text、>3000 走 section 分块（块数/每块 ≤3000/fallback/thread_ts）、
+  3001 边界、代码围栏不切断、超长围栏按块重新开闭且内容完整、段落优先切分、>50 block 拆多条消息、
+  400 `invalid_blocks` 与 429 分类且不降级重发、部分送达按送达未知处理、日志不含正文。

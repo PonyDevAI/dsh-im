@@ -176,6 +176,11 @@ function textOf (payload) {
   return JSON.parse(payload.data.content).text
 }
 
+function cardOf (payload) {
+  assert.equal(payload.data.msg_type, 'interactive')
+  return JSON.parse(payload.data.content)
+}
+
 function sentTexts (calls) {
   return calls.messages
     .filter((payload) => payload.data.msg_type === 'text')
@@ -641,6 +646,144 @@ test('appSecret 不出现在日志 / 错误 / status / probe 结果里', async (
   assert.ok(!JSON.stringify(checks).includes(APP_SECRET))
   assert.equal(checks[0].id, 'credentials')
   assert.equal(checks[0].status, 'failed')
+})
+
+test('send 渲染：短纯文本仍走 text；长文 / 表格 / 代码围栏走 interactive markdown 卡片（无标题）', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  try {
+    await adapter.start()
+
+    // 短纯文本：保持 msg_type=text
+    await adapter.send('oc_dm', '短消息 **ok**')
+    assert.equal(sdk.__calls.messages.length, 1)
+    assert.equal(sdk.__calls.messages[0].data.msg_type, 'text')
+
+    // 超过 800 字符：卡片
+    const longText = `长回复开始\n${'x'.repeat(900)}`
+    await adapter.send('oc_dm', longText)
+    const longCard = cardOf(sdk.__calls.messages.at(-1))
+    assert.deepEqual(longCard, { config: { wide_screen_mode: true }, elements: [{ tag: 'markdown', content: longText }] })
+    assert.equal('header' in longCard, false)
+
+    // Markdown 表格：卡片（2 行连续 |...| 才算表格）
+    const tableText = '| 列A | 列B |\n| --- | --- |\n| 1 | 2 |'
+    await adapter.send('oc_dm', tableText)
+    const tableCard = cardOf(sdk.__calls.messages.at(-1))
+    assert.equal(tableCard.elements[0].tag, 'markdown')
+    assert.equal(tableCard.elements[0].content, tableText)
+
+    // 代码围栏：卡片
+    const codeText = '示例：\n```js\nconsole.log(1)\n```'
+    await adapter.send('oc_dm', codeText)
+    const codeCard = cardOf(sdk.__calls.messages.at(-1))
+    assert.equal(codeCard.elements[0].tag, 'markdown')
+    assert.equal(codeCard.elements[0].content, codeText)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('send 渲染：表格超过 5 个时拆成多条卡片，逐条发送且不切断表格', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  try {
+    await adapter.start()
+    const tables = Array.from({ length: 6 }, (_, index) => `| a${index + 1} | b |\n| --- | --- |\n| v${index + 1} | x |`)
+    const text = tables.join('\n\n')
+    await adapter.send('oc_dm', text)
+    assert.equal(sdk.__calls.messages.length, 2)
+    const first = cardOf(sdk.__calls.messages[0])
+    const second = cardOf(sdk.__calls.messages[1])
+    assert.equal(first.elements[0].tag, 'markdown')
+    assert.equal(second.elements[0].tag, 'markdown')
+    assert.match(first.elements[0].content, /v5/)
+    assert.equal(first.elements[0].content.includes('v6'), false)
+    assert.match(second.elements[0].content, /v6/)
+    assert.equal(second.elements[0].content.includes('v1'), false)
+    // 不切断表格：每段都是完整的 3 行表格行数
+    assert.equal(first.elements[0].content.split('\n').filter((line) => line.startsWith('|')).length, 15)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('send 渲染：超长正文按 20000 字符拆卡，内容不丢', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  try {
+    await adapter.start()
+    const text = 'a'.repeat(21_000)
+    await adapter.send('oc_dm', text)
+    assert.equal(sdk.__calls.messages.length, 2)
+    const [first, second] = sdk.__calls.messages.map((payload) => cardOf(payload).elements[0].content)
+    assert.equal(first.length, 20_000)
+    assert.equal(second.length, 1_000)
+    assert.equal(first + second, text)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('send 渲染：卡片被明确拒收时同段改发纯文本，不重发卡片；限流仍抛 DeliveryRejected', async () => {
+  const sdk = createHarness()
+  const logs = []
+  const adapter = makeChannel(sdk, { log: (line) => logs.push(line) })
+  try {
+    await adapter.start()
+    const tableText = '| 列A | 列B |\n| --- | --- |\n| 1 | 2 |'
+
+    // 卡片 400（明确拒收）→ 同段纯文本，不重发卡片
+    let attempts = 0
+    sdk.__state.message = async () => {
+      attempts += 1
+      if (attempts === 1) throw apiError(400, 230001, 'card invalid')
+      return { code: 0, msg: 'ok', data: { message_id: 'om_text' } }
+    }
+    await adapter.send('oc_dm', tableText)
+    assert.equal(sdk.__calls.messages.length, 2)
+    assert.equal(sdk.__calls.messages[0].data.msg_type, 'interactive')
+    assert.equal(sdk.__calls.messages[1].data.msg_type, 'text')
+    assert.equal(textOf(sdk.__calls.messages[1]), tableText)
+    assert.ok(logs.some((line) => line.includes('降级纯文本')))
+    assert.ok(logs.every((line) => !line.includes('列A') && !line.includes('列B')), '日志不能包含正文')
+
+    // 卡片限流 → DeliveryRejected（带 retryAfterMs），不降级、不多发
+    sdk.__state.message = async () => { throw apiError(429, 99991400, 'too many', { 'retry-after': '3' }) }
+    sdk.__calls.messages.length = 0
+    await assert.rejects(adapter.send('oc_dm', tableText), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      assert.equal(error.retryAfterMs, 3000)
+      return true
+    })
+    assert.equal(sdk.__calls.messages.length, 1)
+    assert.equal(sdk.__calls.messages[0].data.msg_type, 'interactive')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('send 渲染：多卡拆分中第二段卡片被拒，只把第二段降级纯文本', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  try {
+    await adapter.start()
+    const tables = Array.from({ length: 6 }, (_, index) => `| a${index + 1} | b |\n| --- | --- |\n| v${index + 1} | x |`)
+    const text = tables.join('\n\n')
+    let calls = 0
+    sdk.__state.message = async () => {
+      calls += 1
+      // 第 2 次调用（第二张卡）被明确拒收，之后纯文本成功
+      if (calls === 2) throw apiError(403, 230002, 'no permission')
+      return { code: 0, msg: 'ok', data: { message_id: 'om_sent' } }
+    }
+    await adapter.send('oc_dm', text)
+    assert.equal(sdk.__calls.messages.length, 3)
+    assert.deepEqual(sdk.__calls.messages.map((payload) => payload.data.msg_type), ['interactive', 'interactive', 'text'])
+    assert.match(textOf(sdk.__calls.messages[2]), /v6/)
+  } finally {
+    await adapter.stop()
+  }
 })
 
 // ---------------------------------------------------------------- 按钮卡片与状态表情

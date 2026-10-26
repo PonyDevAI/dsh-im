@@ -29,7 +29,7 @@ dsh plugin --profile web add @ponydev/dsh-im
 dsh plugin --profile web add link:/path/to/dsh-im
 ```
 
-升级：在 Web「插件」页更新，或重新执行安装命令后重启宿主、刷新页面。
+升级：**只在 DSH Web「插件」页检查/安装新版本**（底层走官方 `pluginManager.installBundle` 的 pnpm 流程，能热重载），或重新执行安装命令后重启宿主、刷新页面。本插件**不提供自更新**：不自起子进程、不改包管理器配置、不触发宿主重启，升级权限统一交给宿主。
 
 ## 快速开始（Telegram）
 
@@ -172,7 +172,8 @@ $DSH_HOME/im/
 | M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 本版 |
 | M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 本版 |
 | M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 本版 |
-| M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ 本版 |
+| M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ |
+| M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ 本版 |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 
