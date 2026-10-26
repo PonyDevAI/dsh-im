@@ -6,7 +6,7 @@
 
 DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH——在聊天里下任务、收回复、批工具、答问题；一个聊天 = 一个可回看的 DSH 会话。
 
-**能力边界**：只做出站长连接（HTTP 长轮询 / WebSocket），不需要公网 webhook、不做多租户、不做插件自更新、不做逆向个人号协议。M1 已实现 Telegram + 飞书 / Lark（图片输入、按钮回调）；其余 6 个平台在 M3–M4。IM 只是入口，工具审批 / 权限预设 / 沙箱仍由 DSH 宿主决定，IM 不能绕过。
+**能力边界**：只做出站长连接（HTTP 长轮询 / WebSocket），不需要公网 webhook、不做多租户、不做插件自更新、不做逆向个人号协议。M2 已实现 Telegram + 飞书 / Lark（文字/图片/文件双向、按钮回调、会话命令、限流）；其余 6 个平台在 M3–M4。IM 只是入口，工具审批 / 权限预设 / 沙箱仍由 DSH 宿主决定，IM 不能绕过。
 
 关键标识（改动前先确认一致）：包名 `@ponydev/dsh-im`，插件 id `im`，路由前缀 `/im`，状态目录 `$DSH_HOME/im`，i18n NS `dsh-im`，engines.dsh `>=0.2.1-rc.2 <0.3.0`。
 
@@ -19,7 +19,7 @@ lib/accounts.js    账号 / 白名单 / 待批准 + accounts.json 原子读写
 lib/credentials.js 凭据桥（ctx.credentials 优先；无则 0600 secrets.json 兜底）
 lib/store.js       原子 JSON 状态（0600、tmp+fsync+rename、损坏先备份）
 lib/log.js         轮转日志 + redact() 脱敏
-lib/engine/        准入、命令、队列、会话映射、审批、提问、图片注入、按钮令牌、三态投递与 journal
+lib/engine/        准入、命令、队列、会话映射、审批、提问、媒体注入、文件回传、按钮令牌、限流、三态投递与 journal
 lib/channels/      contract.js 渠道契约；registry.js 平台元数据；telegram.js / feishu.js 适配器
 lib/client.js      手写 ModuleLoader bundle：设置页 + IM 频道面板 + 会话行标识 + i18n
 cordis.patch.yml   bundle patch（插入 id: im + 默认配置）

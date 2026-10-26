@@ -7,7 +7,7 @@
 
 一个聊天 = 一个可回看的 DSH 会话。手机上发一句需求，本机 agent 开始执行；要批工具、要选方案、要停任务，都在聊天里回一句即可；回到电脑打开 DSH Web，同一场会话还在。
 
-**M1 已支持 Telegram 与飞书 / Lark**（含图片输入、按钮审批/提问、会话/工作区/模型命令）；钉钉 / 企业微信 / 微信 / QQ / Discord / Slack 在 roadmap（M3–M4）。
+**M2 已支持 Telegram 与飞书 / Lark**：文字 / 图片 / 文件双向、按钮审批与提问、会话 / 工作区 / 模型命令、文件回传与 `/export`、限流保护；钉钉 / 企业微信 / 微信 / QQ / Discord / Slack 在 roadmap（M3–M4）。
 
 ## 安装
 
@@ -51,6 +51,23 @@ dsh plugin --profile web add link:/path/to/dsh-im
 
 > 飞书适配器依赖可选包 `@larksuiteoapi/node-sdk`（已列在 `optionalDependencies`，正常安装会自动带上）。没有该包时只有飞书 / Lark 卡置灰，Telegram 不受影响。本地 `link:` 安装时依赖不会自动装进插件目录；如遇到「缺少可选依赖」，在插件目录执行 `npm i @larksuiteoapi/node-sdk` 或让 profile 里已有的同名包可被解析。
 
+## 支持的消息类型
+
+| 类型 | 入站 | 出站 |
+|---|---|---|
+| 文字 / Markdown | ✅（长文按平台上限分片，围栏/表格保结构） | ✅ |
+| 图片 | ✅ Telegram / 飞书（≤10 MB，最多 4 张，与 Chat 同一图片准入） | — |
+| 文件 | ✅ Telegram / 飞书（≤4 个、累计 ≤20 MiB，经 `ctx.fileUploads` 提交） | ✅ 本回合写入或明确 present 的文件（≤32 MiB/个，走 `workspaceFiles` 校验） |
+| 会话 ZIP | — | ✅ `/export`（≤32 MiB） |
+
+文件回传规则：只发**本回合内成功写入**或助手明确 `present` 的文件，不从回复正文猜路径；单个文件失败只提示该文件，不阻断正文。
+
+## 限流
+
+- **每聊天每分钟消息数**：默认 30（`rateLimitPerMinute`），超限只提示一次，后续静默丢弃到下一分钟。
+- **每账号每日注入次数**：默认 300（`dailyInjectCap`），防模型额度被刷；命令与交互答复不占额度。
+- 两项都在 `cordis.patch.yml` 的插件 config 里调，或在 profile patch 覆盖。
+
 ## 命令
 
 M1（0.2）内置命令（有按钮能力的渠道会同时给出按钮，否则降级文字序号）：
@@ -71,7 +88,12 @@ M1（0.2）内置命令（有按钮能力的渠道会同时给出按钮，否则
 | `/reasoning [档位]` | 查看 / 设置推理强度 |
 | `/menu`（`/m`） | 带按钮的操作菜单（无按钮渠道降级编号，可回数字） |
 | `/delivery [retry <id>]` | 查看未送达结果 / 手动重试（送达未知不会自动重发，只能走这里） |
-| `/history` | 会话历史（M2 提供；现在可到网页回看） |
+| `/history` | 最近 10 条对话（用户/助手文字） |
+| `/rename <新标题>` | 重命名当前会话 |
+| `/fork` | 分叉当前会话并切到新会话 |
+| `/mute` / `/unmute` | 静音 / 恢复本聊天的输出（绑定保留） |
+| `/unbind` | 解除本聊天与当前会话绑定（历史保留） |
+| `/export` | 导出当前会话 ZIP 并发回聊天（≤32 MiB） |
 | 宿主命令透传 | `/compact`、`/feedback`、`/goal` 等宿主注册的命令直接可用 |
 
 工具审批与交互提问：有按钮能力的渠道直接点「批准 / 拒绝」或选项按钮；没有按钮时回文字关键词/序号。
@@ -119,6 +141,8 @@ $DSH_HOME/im/
         mergeTimeoutSecs: 3   # 同一聊天连续消息的合并窗口
         provider: ''          # 空 = 宿主默认模型
         model: ''
+        rateLimitPerMinute: 30  # 每聊天每分钟消息上限
+        dailyInjectCap: 300     # 每账号每日注入 agent 上限
 ```
 
 模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 里按账号配置；Host 是唯一真相源。
@@ -129,7 +153,7 @@ $DSH_HOME/im/
 |---|---|---|
 | M0（0.1.0） | Telegram 闭环：长轮询、私聊准入、群聊 @、审批/提问、合并窗口、三态投递、设置页与 IM 频道面板 | ✅ |
 | M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 本版 |
-| M2（0.3.0） | 文件收发、后台补发完整化、`/export`、限流 | 计划 |
+| M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 本版 |
 | M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码接入（微信默认关闭） | 计划 |
 | M4（0.5.0） | Discord、Slack | 计划 |
 

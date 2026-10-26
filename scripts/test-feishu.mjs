@@ -17,6 +17,9 @@ const USER_OPEN_ID = 'ou_test_user_0001'
 const TOKEN_PATH = '/open-apis/auth/v3/tenant_access_token/internal'
 const BOT_PATH = '/open-apis/bot/v3/info'
 
+// 入站文件上限（M2 适配器内部常量；测试侧镜像一份，避免为了测试 import 私有常量）
+const MAX_FILE_BYTES = 20 * 1024 * 1024
+
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
 const JPEG_BYTES = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
 const NOT_IMAGE_BYTES = new TextEncoder().encode('definitely not an image')
@@ -65,6 +68,7 @@ function createHarness (overrides = {}) {
     messages: [],
     resources: [],
     reactions: [],
+    files: [],
     clientParams: [],
     wsParams: [],
     dispatcherParams: null,
@@ -79,6 +83,7 @@ function createHarness (overrides = {}) {
     message: async () => ({ code: 0, msg: 'ok', data: { message_id: 'om_sent' } }),
     resource: async () => resourceOf([PNG_BYTES]),
     reaction: async () => ({ code: 0, msg: 'ok', data: { reaction_id: 'reaction_1' } }),
+    file: async () => ({ file_key: 'file_key_uploaded' }),
     wsConnectionState: 'connected',
     ...overrides,
   }
@@ -92,6 +97,7 @@ function createHarness (overrides = {}) {
     message: { create: (payload) => { calls.messages.push(payload); return state.message(payload) } },
     messageResource: { get: (payload) => { calls.resources.push(payload); return state.resource(payload) } },
     messageReaction: { create: (payload) => { calls.reactions.push(payload); return state.reaction(payload) } },
+    file: { create: (payload) => { calls.files.push(payload); return state.file(payload) } },
   }
   class Client {
     constructor (params) { calls.clientParams.push(params) }
@@ -170,11 +176,14 @@ function textOf (payload) {
   return JSON.parse(payload.data.content).text
 }
 
-function hintTexts (calls) {
+function sentTexts (calls) {
   return calls.messages
     .filter((payload) => payload.data.msg_type === 'text')
     .map((payload) => textOf(payload))
-    .filter((text) => text.includes('图片'))
+}
+
+function hintTexts (calls) {
+  return sentTexts(calls).filter((text) => text.includes('图片'))
 }
 
 // ---------------------------------------------------------------- 契约与工厂
@@ -331,7 +340,7 @@ test('入站 text：私聊直通、群聊 @ 本 bot 才 addressed、@ 别人 / �
     // 不支持的类型忽略
     emitEvent(sdk, 'im.message.receive_v1', {
       sender: sender(),
-      message: { message_id: 'om_7', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'audio', content: '{}', mentions: [] },
+      message: { message_id: 'om_7', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'sticker', content: '{}', mentions: [] },
     })
     await waitFor(() => seen.length === 4, '4 条有效消息')
     await tick(20)
@@ -459,8 +468,10 @@ test('入站 image：下载字节 → 魔数归一化；失败回提示且不丢
   }
 })
 
-test('入站 file：只识别元数据不下载，文件名只留 basename', async () => {
+test('入站 file：messageResource.get(type:file) 下载字节，文件名只留 basename', async () => {
   const sdk = createHarness()
+  const fileBytes = new TextEncoder().encode('%PDF-1.7 fake document')
+  sdk.__state.resource = async () => resourceOf([fileBytes.subarray(0, 5), fileBytes.subarray(5)])
   const adapter = makeChannel(sdk)
   const seen = []
   adapter.setMessageHandler((msg) => seen.push(msg))
@@ -476,8 +487,73 @@ test('入站 file：只识别元数据不下载，文件名只留 basename', asy
     }))
     await waitFor(() => seen.length === 1, '文件消息')
     assert.equal(seen[0].text, '')
-    assert.deepEqual(seen[0].media, [{ kind: 'file', name: 'passwd' }])
-    assert.equal(sdk.__calls.resources.length, 0, 'M1 不下载文件')
+    assert.equal(seen[0].media.length, 1)
+    assert.equal(seen[0].media[0].kind, 'file')
+    assert.equal(seen[0].media[0].name, 'passwd')
+    assert.ok(seen[0].media[0].data instanceof Uint8Array)
+    assert.equal(seen[0].media[0].data.length, fileBytes.length)
+    assert.deepEqual([...seen[0].media[0].data], [...fileBytes])
+    assert.equal(sdk.__calls.resources[0].path.message_id, 'om_file')
+    assert.equal(sdk.__calls.resources[0].path.file_key, 'file_key_1')
+    assert.equal(sdk.__calls.resources[0].params.type, 'file')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('入站 audio / video：按非图片附件下载，name 回退 file_name → file_key → file.bin', async () => {
+  const sdk = createHarness()
+  sdk.__state.resource = async () => resourceOf([new TextEncoder().encode('audio-bytes')])
+  const adapter = makeChannel(sdk)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    emitEvent(sdk, 'im.message.receive_v1', messageEvent({
+      message_id: 'om_audio', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'audio',
+      content: JSON.stringify({ file_key: 'audio_key', file_name: 'voice.mp3', duration: 3000 }), mentions: [],
+    }))
+    emitEvent(sdk, 'im.message.receive_v1', messageEvent({
+      message_id: 'om_video', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'video',
+      content: JSON.stringify({ file_key: 'video_key', image_key: 'cover_key' }), mentions: [],
+    }))
+    await waitFor(() => seen.length === 2, '音视频消息')
+    assert.equal(seen[0].media[0].kind, 'file')
+    assert.equal(seen[0].media[0].name, 'voice.mp3')
+    assert.equal(sdk.__calls.resources[0].params.type, 'file')
+    assert.equal(seen[1].media[0].kind, 'file')
+    assert.equal(seen[1].media[0].name, 'video_key')
+    assert.equal(sdk.__calls.resources[1].path.file_key, 'video_key')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('入站文件失败：超过 20MB / 下载失败都回提示，不投递空消息', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    // content-length 声明超过上限：不下拉、只回提示
+    sdk.__state.resource = async () => resourceOf([new Uint8Array(4)], { 'content-length': String(MAX_FILE_BYTES + 1) })
+    emitEvent(sdk, 'im.message.receive_v1', messageEvent({
+      message_id: 'om_big_file', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'file',
+      content: JSON.stringify({ file_key: 'big_key', file_name: 'big.zip' }), mentions: [],
+    }))
+    await waitFor(() => sentTexts(sdk.__calls).some((text) => /文件/.test(text) && /20 MB/.test(text)), '超限提示')
+    assert.equal(seen.length, 0)
+
+    // 下载抛错：同样回提示
+    sdk.__state.resource = async () => { throw apiError(500, 10500, 'download failed') }
+    emitEvent(sdk, 'im.message.receive_v1', messageEvent({
+      message_id: 'om_bad_file', chat_id: 'oc_dm', chat_type: 'p2p', message_type: 'file',
+      content: JSON.stringify({ file_key: 'bad_key', file_name: 'bad.zip' }), mentions: [],
+    }))
+    await waitFor(() => sentTexts(sdk.__calls).filter((text) => /文件/.test(text)).length >= 2, '下载失败提示')
+    assert.match(sentTexts(sdk.__calls).filter((text) => /文件/.test(text)).at(-1), /文件读取失败/)
+    assert.equal(seen.length, 0)
   } finally {
     await adapter.stop()
   }
@@ -568,6 +644,87 @@ test('appSecret 不出现在日志 / 错误 / status / probe 结果里', async (
 })
 
 // ---------------------------------------------------------------- 按钮卡片与状态表情
+
+test('sendFile：先 im.file.create 上传，再发 msg_type=file；文件名脱敏、signal 可取消', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  const fileBytes = new TextEncoder().encode('%PDF-1.7 fake report')
+  try {
+    await adapter.start()
+    await adapter.sendFile('oc_dm_1', { name: '../../etc/report 2026.pdf', data: fileBytes })
+    const upload = sdk.__calls.files[0]
+    assert.equal(upload.data.file_type, 'stream')
+    assert.equal(upload.data.file_name, 'report 2026.pdf')
+    assert.ok(Buffer.isBuffer(upload.data.file))
+    assert.deepEqual([...upload.data.file], [...fileBytes])
+
+    const sent = sdk.__calls.messages[0]
+    assert.deepEqual(sent.params, { receive_id_type: 'chat_id' })
+    assert.equal(sent.data.receive_id, 'oc_dm_1')
+    assert.equal(sent.data.msg_type, 'file')
+    assert.equal(sent.data.content, JSON.stringify({ file_key: 'file_key_uploaded' }))
+
+    // 参数校验：空文件 / 空 chatId / 已取消 signal 都不发请求
+    const files = sdk.__calls.files.length
+    const messages = sdk.__calls.messages.length
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: new Uint8Array(0) }))
+    await assert.rejects(adapter.sendFile('', { name: 'a.txt', data: fileBytes }))
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }, controller.signal))
+    assert.equal(sdk.__calls.files.length, files)
+    assert.equal(sdk.__calls.messages.length, messages)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile 错误分类：上传 429 / 发消息 400 → DeliveryRejected，网络错误 → 送达未知', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  const fileBytes = new TextEncoder().encode('data')
+  try {
+    await adapter.start()
+
+    // 上传阶段 429：带 retryAfterMs
+    sdk.__state.file = async () => { throw apiError(429, 99991400, 'too many request', { 'retry-after': '2' }) }
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      assert.equal(error.retryAfterMs, 2000)
+      assert.ok(!error.message.includes(APP_SECRET))
+      return true
+    })
+
+    // 上传成功但发消息 400：明确拒收
+    sdk.__state.file = async () => ({ file_key: 'file_key_uploaded' })
+    sdk.__state.message = async () => { throw apiError(400, 230002, 'bot is not in the chat') }
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      return true
+    })
+
+    // 上传响应缺 file_key：不下发文件消息，按拒收让引擎可安全重试
+    sdk.__state.message = async () => ({ code: 0, msg: 'ok', data: { message_id: 'om_sent' } })
+    sdk.__state.file = async () => ({})
+    const before = sdk.__calls.messages.length
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      return true
+    })
+    assert.equal(sdk.__calls.messages.length, before)
+
+    // 上传网络错误（文本带 appSecret）：普通 Error，送达未知，且脱敏
+    sdk.__state.file = async () => { throw new Error(`socket hang up (${APP_SECRET})`) }
+    await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }), (error) => {
+      assert.equal(error instanceof DeliveryRejected, false)
+      assert.match(error.message, /送达未知/)
+      assert.ok(!error.message.includes(APP_SECRET))
+      return true
+    })
+  } finally {
+    await adapter.stop()
+  }
+})
 
 test('sendChoices：卡片结构正确、按钮 value 带 token；卡片被拒时降级纯文本编号，限流则直接抛', async () => {
   const sdk = createHarness()

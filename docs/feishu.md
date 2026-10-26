@@ -1,24 +1,25 @@
-# 飞书 / Lark 渠道（M1）
+# 飞书 / Lark 渠道（M1 · M2 文件）
 
 > 适配器实现：[`lib/channels/feishu.js`](../lib/channels/feishu.js) · 离线测试：[`scripts/test-feishu.mjs`](../scripts/test-feishu.mjs) · 平台元数据：[`lib/channels/registry.js`](../lib/channels/registry.js)
 
 一个适配器同时服务**飞书**与 **Lark**：平台 id 固定 `feishu`，展示名由 `label` 决定；`config.domain = 'lark'` 时走 `https://open.larksuite.com`，默认走 `https://open.feishu.cn`。连接方式为**出站 WebSocket 长连接**，不需要公网 webhook、不做扫码建应用。
 
-## 能力范围（M1）
+## 能力范围（M1 + M2 文件）
 
 | 项 | 行为 |
 |---|---|
 | 连接 | `@larksuiteoapi/node-sdk` 的 `WSClient` 建立长连接（SDK 懒加载、可选依赖） |
 | 启动校验 | 显式换一次 `tenant_access_token`（验 appId + appSecret）→ `GET /open-apis/bot/v3/info` 拿机器人 `open_id` / 名字并缓存 |
-| 入站 | `im.message.receive_v1`：`text`、`post`（富文本递归取 text、标题作首行）、`image`（下载并校验）、`file`（只识别不下载） |
+| 入站 | `im.message.receive_v1`：`text`、`post`（富文本递归取 text、标题作首行）、`image`（下载并校验）、`file` / `audio` / `media` / `video`（`messageResource.get(type:'file')` 下载，≤20 MB） |
 | 群聊判定 | `message.mentions[].id.open_id === 机器人的 open_id` 才算 addressed；私聊恒为 true |
-| 图片 | `im.messageResource.get` 下载 → `normalizeImageMedia()`（PNG/JPEG/GIF/WebP、≤10 MiB、单条最多 4 张） |
-| 出站 | 纯文本 `im.message.create`（`msg_type=text`，`receive_id_type=chat_id`，上限 4000 由引擎分片） |
+| 图片 | `im.messageResource.get(type:'image')` 下载 → `normalizeImageMedia()`（PNG/JPEG/GIF/WebP、≤10 MiB、单条最多 4 张） |
+| 出站文本 | 纯文本 `im.message.create`（`msg_type=text`，`receive_id_type=chat_id`，上限 4000 由引擎分片） |
+| 出站文件 | `sendFile`：`im.file.create` 上传（`file_type=stream`，≤30 MB）拿 `file_key` → `im.message.create`（`msg_type=file`） |
 | 按钮 | `sendChoices` 发卡片（markdown 正文 + action 按钮，`value.token`）；卡片被明确拒收时降级纯文本 + 编号 |
 | 回调 | `card.action.trigger` 归一化成 `ImMessage.actionToken`（chatId/userId/messageId/kind 还原） |
 | 状态表情 | `addStatusReaction`：处理中 `OnIt` / 完成 `DONE` / 失败 `ERROR`，失败只记日志 |
 | 诊断 | `probe()` 只读：`credentials` / `bot` / `long-connection` 三项，不建新连接、不发消息 |
-| 未做 | 文件入站下载、文件出站、typing、编辑消息、话题/线程路由（M2 起） |
+| 未做 | typing、编辑消息、话题/线程路由、文件预览/流式下载（M3 起） |
 
 ## 开放平台接入步骤
 
@@ -27,8 +28,9 @@
 3. **申请权限（至少）**：
    - `im:message`（读取用户发给机器人的消息）
    - `im:message:send_as_bot`（以机器人身份发消息）
+   - `im:resource`（上传 / 下载消息资源：入站图片与文件下载、出站文件上传都依赖它）
    - `im:message.reactions:write`（状态表情，可后补）
-   - 下载消息资源复用 `im:message` / `im:resource` 相关权限；发按钮卡片的回调需要在「事件与回调」里订阅 `card.action.trigger`。
+   - 发按钮卡片的回调需要在「事件与回调」里订阅 `card.action.trigger`；文件上传接口的平台上限是 30 MB，下载消息资源接口支持到 100 MB（本插件入站收紧到 20 MB）。
 4. **订阅事件（关键）**：
    - 事件订阅方式选 **使用长连接接收事件**（不是「将事件发送至开发者服务器」，本插件不做公网 webhook）。
    - 添加事件 `im.message.receive_v1`（接收消息）。
@@ -43,7 +45,8 @@
 - **事件处理顺序**：同一 `chat_id` 的事件走串行队列，图片下载 / 慢 handler 不会打乱消息顺序；跨会话并发。事件 handler 不阻塞 SDK 的帧循环（否则一张大图会拖住所有人的消息）。
 - **入站忽略项**：机器人 / 其它应用自己发的消息（`sender_type === 'app'` 或 `open_id` 等于本 bot）、未知 `message_type`、缺少 `chat_id` / `message_id`、`deleted` 消息。飞书的长连接事件本身不投递「已编辑」消息。
 - **未 addressed 的群消息仍交给 engine**，由 `engine/access.js` 统一忽略（不回复、不记录）；适配器不替引擎做准入决策。
-- **图片失败不丢文字**：下载失败 / 格式不支持 / 超限 / 超过 4 张都会回一句提示，并把同一条消息里的文字（post 标题等）继续投递；图片-only 失败不会投递空消息。
+- **图片 / 文件失败不丢文字**：下载失败 / 格式不支持 / 超限 / 图片超过 4 张都会回一句提示，并把同一条消息里的文字（post 标题等）继续投递；只有媒体、没有文字的消息失败后不会投递空消息。
+- **入站文件**：`file` / `audio` / `media` / `video` 统一走 `messageResource.get({ type:'file' })` 下载（≤20 MB，超限直接回提示不拉取）；`media` 的 `kind` 记为 `file`，`name` 取 `basename(file_name || file_key)`，没有 `file_key` 时只保留元数据。
 - **无 cursor 文件**：长连接事件没有 offset 游标，不需要 `cursor.json`；去重由 engine 的 `seen`（`accountId:messageId`）负责。
 
 ### 状态字符串（均已脱敏）
@@ -68,7 +71,7 @@
 | `kind` | `chat_type === 'group'` → `group`，`p2p` → `dm` |
 | `addressed` | 私聊恒 `true`；群聊 = `mentions[]` 里有本 bot 的 `open_id` |
 | `messageId` | `message.message_id` |
-| `media` | 图片：`{ kind:'image', data:Uint8Array, mediaType }`；文件：`{ kind:'file', name }`（不下载） |
+| `media` | 图片：`{ kind:'image', data:Uint8Array, mediaType }`；文件 / 音频 / 视频：`{ kind:'file', data:Uint8Array, name }`（≤20 MB） |
 | `context` | `{ chatType, messageType, eventId?, threadId? }` |
 
 `post` 的图片也会按 `image_key` 下载（同样受 4 张 / 10 MiB 限制）。
@@ -84,6 +87,8 @@
 | HTTP 5xx | 普通 `Error` | 平台可能已受理 → **送达未知**，绝不自动重发 |
 | 网络错误 / 超时 | 普通 `Error` | **送达未知**，绝不自动重发 |
 | 空正文 / 空 chatId | 普通 `Error`（不发请求） | 调用方 bug |
+
+`sendFile(chatId, { name, data }, signal?)`：先 `im.file.create({ data:{ file_type:'stream', file_name, file:Buffer } })` 上传拿 `file_key`，再发 `msg_type=file`（`content = JSON.stringify({ file_key })`）。文件名只保留 basename（防路径穿越），空文件 / 空 chatId / 超过 30 MB 在本地直接拒绝（不发请求）。错误分类与 `send` 相同：上传或发消息任一步的 400/403/429/业务码 → `DeliveryRejected`（可安全重试）；网络 / 5xx → 普通 `Error`（送达未知）。上传成功但响应缺 `file_key` 时按 `DeliveryRejected` 处理（文件消息肯定没发出去）。`signal` 取消只放弃等待，不取消底层 HTTP。
 
 `sendChoices(chatId, text, buttons)`：优先发 `msg_type=interactive` 卡片（`config.wide_screen_mode` + markdown 正文 + 每个按钮一个 `action` 元素，`value = { token, group }`）。按钮 label 截断到 60 字符。卡片被**明确拒收**时降级为纯文本（正文 + `1. label` 编号 + 「回复序号选择。」）；**限流**时不降级、直接抛 `DeliveryRejected`（再发纯文本只会继续被限流）；**网络错误**也不降级（卡片可能已送达）。按钮点击经 `card.action.trigger` 归一化成 `{ text:'', actionToken, chatId, userId, messageId, kind, addressed:true }`。
 
@@ -103,15 +108,16 @@
 - SDK 自带 logger 被替换成静音实现（错误只记一行「敏感详情已隐藏」），防止 axios 把含 `app_secret` 的请求配置写进日志；HTTP client 关闭重定向跟随、固定 30s 超时。
 - 文件名只保留 basename 并去掉控制字符（防路径穿越）；图片 MIME 一律按字节魔数推断，不信任 `Content-Type` / 文件名。
 
-## 已知限制（M1）
+## 已知限制（M1 + M2）
 
-- **未真机联调**：只做了离线单测（假 SDK），真实开放平台建应用 / 长连接 / 卡片回调尚未实测。
-- 文件消息只识别元数据（`kind=file`，无 `data`），M2 再下载；文件出站未实现。
+- **未真机联调**：只做了离线单测（假 SDK），真实开放平台建应用 / 长连接 / 卡片回调 / 文件上传下载均未实测。
+- 入站文件上限 20 MB、出站上传上限 30 MB（均为本地阈值；平台下载接口支持到 100 MB，如确需更大文件可再调）。
 - 卡片按飞书卡片 1.0 结构发送（与 im-connect 实测一致）；未做表格数量拆分（`FEISHU_CARD_MAX_TABLES`）、流式更新、`message.patch` 收尾。
 - 群聊判定只认 `mentions` 里的 `open_id`；回复机器人消息（reply）不算 addressed（飞书事件里没有稳定的 reply-to-bot 语义）。
 - 长连接首次连接失败直接让 `start()` 失败（并关闭客户端），不做后台静默重试；运行中断线才交给 SDK 自动重连。
 - `probe` 与 `start` 各自会显式换一次 `tenant_access_token`（SDK 内部还会缓存一份），多一次只读请求。
 - 卡片回调的 `kind`（dm/group）优先取按钮 `value.group`，其次用入站消息缓存的 `chatId → kind`；两者都没有时按 `dm` 处理（重启后点旧卡片可能落到 dm）。
+- 出站文件按 `file_type='stream'` 上传，不区分 pdf/doc 等类型（飞书按 stream 也能发）；不做图片压缩、不解析文件内容。
 - 不做扫码建应用、不做多租户、不做公网 webhook。
 
 ## 测试
@@ -120,4 +126,4 @@
 node --test scripts/test-feishu.mjs
 ```
 
-全部用注入的假 SDK（`Client` / `EventDispatcher` / `WSClient` + 假流），**不触网、不读真实凭据**。覆盖：契约字段、start/stop 幂等与重启、凭据 / bot info / 长连接失败、bot 缺 open_id 降级、text/post/image/file 归一化、群 @ 三种情形、图片下载 / 格式 / 超限 / 数量上限 / 失败回提示、send payload 与 400/429/5xx/网络错误分类、业务码限流、appSecret 脱敏、按钮卡片结构与回调归一化、卡片降级与限流、状态表情、probe 只读、缺 SDK 错误。
+全部用注入的假 SDK（`Client` / `EventDispatcher` / `WSClient` + 假流），**不触网、不读真实凭据**。覆盖：契约字段、start/stop 幂等与重启、凭据 / bot info / 长连接失败、bot 缺 open_id 降级、text/post/image/file/audio/video 归一化、群 @ 三种情形、图片下载 / 格式 / 超限 / 数量上限 / 失败回提示、文件下载与 20 MB 超限 / 失败提示、send payload 与 400/429/5xx/网络错误分类、业务码限流、sendFile 两段调用与上传/发消息错误分类、appSecret 脱敏、按钮卡片结构与回调归一化、卡片降级与限流、状态表情、probe 只读、缺 SDK 错误。

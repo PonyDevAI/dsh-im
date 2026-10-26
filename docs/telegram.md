@@ -1,24 +1,26 @@
-# Telegram 渠道（M1：图片入站 + 按钮回调 + 状态反馈）
+# Telegram 渠道（M2：图片/文件入站 + 文件出站 + 按钮回调 + 状态反馈）
 
 > 适配器实现：[`lib/channels/telegram.js`](../lib/channels/telegram.js) · 离线测试：[`scripts/test-telegram.mjs`](../scripts/test-telegram.mjs) · 平台元数据：[`lib/channels/registry.js`](../lib/channels/registry.js)
 
-M1 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片、回文字/按钮、给状态反馈**。不做文件发送、不做流式编辑（`beginReply` 留到后续里程碑）。
+M2 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片/文件、回文字/按钮/文件、给状态反馈**。不做流式编辑（`beginReply` 留到后续里程碑）。
 
 ## 能力范围
 
-| 项 | M1 行为 |
+| 项 | M2 行为 |
 |---|---|
 | 连接 | 出站长轮询（`getUpdates`，`timeout=25`），无需公网 webhook |
 | 启动校验 | `getMe` 拿 bot id / username → `getWebhookInfo`；已配 webhook 直接失败并提示先删除 |
 | 入站 | `message.text` / `message.caption`；私聊、群组、超级群；论坛 topic 自动带 thread；`callback_query` 按钮回调 |
 | 群聊判定 | 回复 bot 的消息，或 entities / caption_entities 里的 `@本bot` mention（大小写不敏感） |
 | 图片入站 | `photo` 取像素面积最大一档；`mime_type: image/*` 的 `document`。`getFile` → 下载（禁止重定向、≤10MB、按魔数校验）→ `media[{ kind:'image', data, mediaType, name? }]` |
-| 其它媒体 | 只识别元数据（voice/audio/video/animation/非图片 document → `ImMedia`），**不下载**，`data` 留空 |
+| 文件入站 | 非图片 `document`（pdf/zip/txt/...）→ `getFile` → 下载（禁止重定向、≤20MB、声明+`content-length`+流式三重校验）→ `media[{ kind:'file', data, name, mediaType? }]`，`name` 取 basename(`file_name`‖`file_path`) |
+| 其它媒体 | voice/audio/video/video_note/animation 与没有 `file_id` 的 document **不下载**；addressed 消息里不放进 `media`（引擎会把任何 `kind:'file'` 当文件上传，没字节会整条失败），只在未 @ 的群消息里留元数据占位；只有这类媒体且无文字时回一条「暂不支持」提示 |
 | 出站 | 纯文本 `sendMessage`（不启用 `parse_mode`、关闭链接预览）；支持 `chatId:threadId` |
+| 文件出站 | `sendFile(chatId, { name, data }, signal)` → `multipart/form-data` 调 `sendDocument`，支持 topic；文件名 basename + 截断（保扩展名） |
 | 按钮 | `sendChoices` → `inline_keyboard`，`callback_data = token`，每行最多 2 个 |
 | 状态反馈 | `sendAction('typing')` + `addStatusReaction`（👀 / 🤔 / 👍 / 👎 / 移除），`typingIntervalMs = 5000` |
 | 诊断 | `probe()` 只读校验 credentials / bot / webhook 三项 |
-| 不支持 | `sendFile`、流式编辑同一条消息、`edited_message`、自定义 reaction 选择 |
+| 不支持 | 流式编辑同一条消息（`beginReply`）、`edited_message`、自定义 reaction 选择、上传进度 |
 
 ## 接入步骤
 
@@ -67,8 +69,8 @@ M1 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片、回
 | `addressed` | 私聊恒为 `true`；群聊 = 回复 bot 的消息 **或** mention `@本bot`；按钮回调恒为 `true` |
 | `messageId` | 消息：`String(message.message_id)`；按钮回调：`String(callback.message.message_id)` |
 | `actionToken` | 仅按钮回调：`callback_query.data`（原样透传，不做解释） |
-| `media` | 图片带 `data` + 魔数推断的 `mediaType`；其它媒体只有元数据 |
-| `context` | `{ updateId, chatType }`；按钮回调额外带 `callbackQueryId`；图片下载失败额外带 `imageError: true` |
+| `media` | 图片带 `data` + 魔数推断的 `mediaType`；非图片文件带 `data` + `name` + 声明的 `mediaType`；未 @ 群消息的 voice/audio 等只有元数据占位 |
+| `context` | `{ updateId, chatType }`；按钮回调额外带 `callbackQueryId`；图片下载失败带 `imageError: true`，文件下载失败带 `fileError: true` |
 
 忽略项：`edited_message`、其它 update 类型；`from.is_bot` 的消息/点击；无正文且无媒体的系统消息（加群、置顶等）。**未 addressed 的群消息仍会交给 engine**，由 `engine/access.js` 的 `decideAccess` 统一忽略（不回复、不记录），适配器不替引擎做准入决策。
 
@@ -85,6 +87,36 @@ M1 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片、回
 7. **不下载的场景**：群里没 @bot 的消息不下载、不回提示，只保留 M0 的元数据语义（`media[0].data` 为空），交给 engine 判准入——避免为无关消息消耗带宽和 API 配额。
 
 失败原因码（内部）：`too-large` / `unsupported` / `download-failed`；日志只记脱敏摘要，错误对象不带下载 URL。`MAX_INPUT_IMAGES`（4 张）由 engine 的媒体准入负责，本适配器单条消息最多产出 1 张图。
+
+## 文件入站
+
+非图片 `document` 与图片走同一条下载链路（`getFile` → 文件 URL），差别只有上限与校验：
+
+1. **选源**：`message.document` 且 `mime_type` 不是 `image/*`、且带 `file_id`。同一个 `document` 若声明 `image/*` 则走图片逻辑（字节魔数校验）；voice/audio/video/video_note/animation（以及没有 `file_id` 的 document）**不下载**，见下面「不可下载媒体」的处理。
+2. **`getFile`**：拿 `file_path` / `file_size`；`file_path` 校验规则与图片相同（安全字符 + 扩展名 + 禁止空段 / `.` / `..`）。
+3. **下载**：`redirect: 'error'`，超时 60s。
+4. **大小**：≤ **20MB**（Bot API 侧 bot 可下载文件的上限）——声明大小、`content-length`、边读边累计三重校验，任一超限即放弃。
+5. **归一化**：`{ kind:'file', data, name, mediaType? }`；`name = basename(file_name || file_path)`（basename、控制字符剔除、超长时截断但保留扩展名），`mediaType` 只保留 `type/subtype` 形态、否则省略。
+6. **失败回提示、不丢文字**：超限 / 下载失败时回固定文案（不含 URL、token），同一条消息的正文照常交给 engine；只有文件、没有文字时只回提示、不投递。`context.fileError: true` 便于排查。
+7. **不下载的场景**：群里没 @bot 的消息只保留元数据占位（`data` 为空），交给 engine 判准入。
+
+> 一条消息既有文字又有文档时：`text` 与 `media[{kind:'file'}]` 都保留。
+
+**不可下载媒体（voice/audio/video/...）**：没有字节就**不能**作为 `kind:'file'` 放进 `media`——engine 的 `hasFileMedia` 只看 kind，会把没有 `data` 的条目送去 `fileUploads`，导致整条消息失败、文字也丢。适配器因此：
+
+- 未 addressed 的群消息：保留元数据占位（这类消息在引擎准入阶段就被忽略，不会走到文件上传）；
+- addressed 消息：不放进 `media`；有文字就只投递文字，只有这类媒体且没有文字时回一条固定提示（不静默丢）。
+
+## 发送文件（`sendFile`）
+
+`sendFile(chatId, { name, data }, signal?)` 使用 Node 内置 `FormData` / `Blob` 组 `multipart/form-data` 调 `sendDocument`：
+
+- 字段：`chat_id`（字符串）、`document`（Blob + 文件名）、`chatId` 形如 `-1001:7` 时附带 `message_thread_id`。
+- **不手动设置 `content-type`**：boundary 由 `FormData` 生成；错误码分类与 `send` 一致（400/403/429 → `DeliveryRejected`，429 带 `retryAfterMs`；5xx / 网络 / 超时 → 普通 `Error` = 送达未知，绝不自动重发）。
+- 文件名：basename + 控制字符剔除 + 截断到 120 字符（尽量保留扩展名，Telegram 按扩展名判类型）；空名回退 `file`。
+- `data` 接受 `Uint8Array`（含 `Buffer`）或 `ArrayBuffer`；空内容 / 非法类型在本地抛错、不发请求。
+- 超时 120s（大文件上传）；`signal` 与超时信号合并，取消按「送达未知」处理。
+- 平台上限：bot 上传文件（`sendDocument`）≤ 50MB；适配器不额外限制，由平台 400 走 `DeliveryRejected`。
 
 ## 按钮与回调
 
@@ -144,17 +176,22 @@ M1 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片、回
 
 - `token` 只在适配器内存里：不写盘（`cursor.json` 只有 offset）、不进 status、不进日志、不进错误 message、不进 probe 结果。
 - 所有对外文本先做脱敏：`bot<token>` → `bot***`，裸 token → `***`，并兜底匹配任意 `<digits>:<30+ 字符>` 形态；网络错误的 `cause.message` 也会先脱敏再挂到 `Error.cause`。
-- **图片下载**：只允许由 `getFile` 返回的 `file_path` 拼下载 URL（不信任 update / 调用方给的任何 URL）；`redirect: 'error'` 禁止跟随重定向（防止 token 被转发）；下载失败的错误只带固定文案，日志里的 URL 也会被 `redact()`。
+- **图片 / 文件下载**：只允许由 `getFile` 返回的 `file_path` 拼下载 URL（不信任 update / 调用方给的任何 URL）；`redirect: 'error'` 禁止跟随重定向（防止 token 被转发）；下载失败的错误只带固定文案，日志里的 URL 也会被 `redact()`。
+- **文件出站**：上传走 `multipart/form-data`，token 只在 URL 里；文件名只保留 basename（不把本地路径/控制字符带上线），错误 message 与 `cause` 均先脱敏。
 - 按钮回调只信任 `callback_query.data` 里的 token，`from` / `message` 只用来定位会话与操作者；语义映射和一次性校验在 Host（`engine/choices.js`）。
 - 诊断只回静态原因码（不把 Telegram 的 `description`、用户内容带进设置页）。
 
-## 已知限制（M1）
+## 已知限制（M2）
 
 - **相册/多图**：Telegram 把相册拆成多条独立 update，适配器逐条处理 → 每条最多 1 张图；单条消息 4 张的 `MAX_INPUT_IMAGES` 由 engine 侧对 `media` 数组负责，适配器不会合并相册。
 - **状态表情依赖群权限**：群里没有 reaction 管理权限时，`setMessageReaction` 会被平台拒绝（只记日志，回复不受影响）；`cancelled` 用「空 reaction 数组」清除，能否清除同样受权限限制。
 - **图片失败提示可能多一条**：提示由适配器直接发出（引擎此时只收到文字）。若该消息随后被引擎的准入规则忽略（如未批准的私聊），用户会先看到一条图片失败提示——比丢图更容易理解，但属于已知的重复提示。
 - **未 addressed 群图片不下载**：`media[0].data` 为空，只交给引擎判准入；如果将来引擎要在准入前预览图片，需要把下载时机后移。
-- **没有 `sendFile` / 流式编辑**：文件回传、同一条消息反复编辑（`beginReply`）不在 M1。
+- **入站文件能否进会话取决于 Host**：字节随 `media` 交付，engine 会经宿主 `ctx.fileUploads.uploadStream` 换成 `file` part；Host 版本过旧或模型不接收文件时会回提示（适配器不自行判断模型能力）。
+- **registry 能力旗标待同步**：`lib/channels/registry.js` 里 telegram 的 `capabilities.files` 仍是 `false`（本次改动范围不含 registry），设置页能力展示会暂时显示「不支持文件」。
+- **入站文件 ≤20MB、出站 ≤50MB**：都是平台限制；超限分别回提示 / `DeliveryRejected`，不做分片上传或压缩。
+- **无上传/下载进度与断点续传**：单次请求，失败按投递三态处理。
+- **没有流式编辑**：同一条消息反复编辑（`beginReply`）不在 M2。
 - 不处理 `edited_message`（编辑后的消息不会重新入站）。
 - 同一 token 只能有一个轮询实例，多实例会抢 update / 覆盖 `cursor.json`。
 - `messageId` 按契约取 `message.message_id`，而 Telegram 的 `message_id` 只在单个聊天内唯一；引擎去重键目前是 `<accountId>:<messageId>`，不同聊天出现相同 `message_id` 时会被误判为重复（建议引擎改用 `<accountId>:<chatId>:<messageId>`，适配器已额外提供 `context.updateId` 可用）。
@@ -167,7 +204,8 @@ M1 的 Telegram 渠道支持：让 DSH 通过一个 Bot **收文字/图片、回
 node --test scripts/test-telegram.mjs
 ```
 
-**29 个用例**，全部用注入的假 `fetchImpl` 驱动，不触网、不读真实凭据：
+**37 个用例**，全部用注入的假 `fetchImpl` 驱动，不触网、不读真实凭据：
 
 - 原有 14 个（M0）：契约字段、start 幂等、stop 干净退出、webhook 冲突、私聊/群回复/@mention/topic/媒体归一化、`edited_message` 忽略、handler 隔离、offset 落盘与恢复、3s 退避、纯文本发送与 topic thread、429/400/403/5xx/网络错误的分类、token 脱敏、probe 只读与三项检查。
-- 新增 15 个（M1）：photo 最大档下载 + `redirect:'error'` + 魔数定类型、image document 流式下载 + 非图片 document 不下载、声明大小超限、`content-length` 超限、下载失败（不重试/文字不丢/token 不入日志）、魔数不符回提示、非法 `file_path`（穿越/无扩展名/空段）拒绝下载、群里未 @ 不下载、按钮回调私聊/群聊归一化 + 回执先于业务、回执失败与无效回调、`sendChoices` payload（行宽 ≤2 / token 原样 / topic / 参数校验 / 文字按字节截断）、`sendChoices` 错误分类、`sendAction` 不抛错、`addStatusReaction` 映射与跳过、M1 能力面。
+- 新增 15 个（M1）：photo 最大档下载 + `redirect:'error'` + 魔数定类型、image document 流式下载、声明大小超限、`content-length` 超限、下载失败（不重试/文字不丢/token 不入日志）、魔数不符回提示、非法 `file_path`（穿越/无扩展名/空段）拒绝下载、群里未 @ 不下载、按钮回调私聊/群聊归一化 + 回执先于业务、回执失败与无效回调、`sendChoices` payload（行宽 ≤2 / token 原样 / topic / 参数校验 / 文字按字节截断）、`sendChoices` 错误分类、`sendAction` 不抛错、`addStatusReaction` 映射与跳过、能力面。
+- 新增 8 个（M2）：文件入站成功（data + basename + mediaType + 文字保留）、文件名清洗（缺 `file_name` 回退 `file_path`、超长截断保扩展名、控制字符剔除）、20MB 声明超限与 `content-length` 超限、非 200 / 重定向拒绝（回提示、不重试、token 不入日志）、未 @ 群文件不下载 + voice 只回提示且不入 `media`（含「addressed 的 `kind:'file'` 必有 data」不变量断言）、`sendFile` multipart 字段（`document`/`chat_id`/`message_thread_id`、文件名清洗截断、ArrayBuffer/Buffer 兼容）、`sendFile` 错误分类（429/400/403/5xx/网络）、`sendFile` 参数校验。

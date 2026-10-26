@@ -8,3 +8,5 @@
         mergeTimeoutSecs: 3
         provider: ''
         model: ''
+        rateLimitPerMinute: 30
+        dailyInjectCap: 300

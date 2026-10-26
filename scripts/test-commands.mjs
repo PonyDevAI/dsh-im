@@ -10,7 +10,7 @@ const SESSION_A = 'im:telegram_a:dm:111:100'
 const SESSION_B = 'im:telegram_a:dm:111:200'
 
 function makeHost ({ missing = [] } = {}) {
-  const calls = { selectModel: [], cancel: [], adopt: [], rotate: [], attach: [] }
+  const calls = { selectModel: [], cancel: [], adopt: [], rotate: [], attach: [], renameSession: [], fork: [], setMuted: [], setDetached: [] }
   const services = {
     sessionController: {
       list: async () => ({
@@ -28,6 +28,8 @@ function makeHost ({ missing = [] } = {}) {
       }),
       selectModel: async (request) => { calls.selectModel.push(request); return { selected: request } },
       cancel: async (request) => { calls.cancel.push(request); return { accepted: true } },
+      rename: async (request) => { calls.renameSession.push(request); return { title: request.title } },
+      fork: async (request) => { calls.fork.push(request); return { sessionId: 'im:forked:1' } },
     },
     workspaceRegistry: {
       list: () => [
@@ -37,7 +39,15 @@ function makeHost ({ missing = [] } = {}) {
     },
     agents: {
       get: (sessionId) => sessionId === SESSION_A
-        ? { session: { events: [{ type: 'model/selection', data: { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' } }] } }
+        ? {
+            session: {
+              events: [
+                { type: 'model/selection', data: { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' } },
+                { type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text: '帮我看登录页' }] } } },
+                { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: '已定位到路由问题' }] } } },
+              ],
+            },
+          }
         : undefined,
     },
     commands: {
@@ -61,9 +71,24 @@ function makeHost ({ missing = [] } = {}) {
     adopt: (input) => { calls.adopt.push(input); return { sessionId: input.sessionId } },
     rotate: async (input) => { calls.rotate.push(input); return { sessionId: 'im:new' } },
     attachWorkspace: async (sessionId, cwd) => { calls.attach.push({ sessionId, cwd }) },
+    rename: async (sessionId, title) => { return true },
+    setMuted: (sessionId, muted) => { calls.setMuted.push({ sessionId, muted }); return true },
+    setDetached: (sessionId) => { calls.setDetached.push(sessionId); return true },
   }
-  const commands = new ChatCommands({ ctx, router, journal: { data: { entries: {} }, get: () => undefined, save: () => {} }, log: () => {} })
-  return { commands, calls, ctx, router, services, store }
+  const journal = { data: { entries: {} }, get: () => undefined, save: () => {} }
+  const commands = new ChatCommands({
+    ctx,
+    router,
+    journal,
+    log: () => {},
+    hooks: {
+      exportSession: async ({ record }) => {
+        calls.exportCalls = (calls.exportCalls || 0) + 1
+        return `已导出 ${record?.sessionId}`
+      },
+    },
+  })
+  return { commands, calls, ctx, router, services, store, journal }
 }
 
 async function run (host, text, { account = { id: 'telegram_a', commandPermissions: { dm: { enabled: true }, group: { enabled: true } } }, kind = 'dm', chatId = '111', userId = 'u1' } = {}) {
@@ -165,6 +190,46 @@ test('服务缺失时降级为明确文案', async () => {
   assert.match(await run(host, '/sessions'), /未提供 sessionController/)
   assert.match(await run(host, '/workspaces'), /未提供 workspaceRegistry/)
   assert.match(await run(host, '/models'), /未提供 sessionController/)
+})
+
+test('/rename 调宿主改名并更新映射', async () => {
+  const host = makeHost()
+  const out = await run(host, '/rename 新标题')
+  assert.equal(host.calls.renameSession[0].title, '新标题')
+  assert.match(out, /已重命名/)
+  assert.match(await run(host, '/rename'), /用法/)
+})
+
+test('/fork 分叉并 adopt 新会话', async () => {
+  const host = makeHost()
+  const out = await run(host, '/fork')
+  assert.equal(host.calls.fork.length, 1)
+  assert.equal(host.calls.adopt[0].sessionId, 'im:forked:1')
+  assert.match(out, /已分叉/)
+})
+
+test('/mute /unmute /unbind', async () => {
+  const host = makeHost()
+  assert.match(await run(host, '/mute'), /已静音/)
+  assert.equal(host.calls.setMuted[0].muted, true)
+  assert.match(await run(host, '/unmute'), /已恢复/)
+  assert.equal(host.calls.setMuted[1].muted, false)
+  assert.match(await run(host, '/unbind'), /已解除/)
+  assert.equal(host.calls.setDetached.length, 1)
+})
+
+test('/history 读会话事件', async () => {
+  const host = makeHost()
+  const out = await run(host, '/history')
+  assert.match(out, /用户：帮我看登录页/)
+  assert.match(out, /助手：已定位到路由问题/)
+})
+
+test('/export 委托引擎导出', async () => {
+  const host = makeHost()
+  const out = await run(host, '/export')
+  assert.equal(host.calls.exportCalls, 1)
+  assert.match(out, /已导出/)
 })
 
 test('/stop 无会话时提示空闲', async () => {

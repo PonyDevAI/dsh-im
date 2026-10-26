@@ -2,6 +2,39 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.3.0 — 2026-10-26
+
+M2：**文件双向 + 导出 + 会话命令 + 限流**（仍不做真机联调，全部离线验证）。
+
+### 新增
+
+- **入站文件**：Telegram `document`、飞书 `file/audio/media/video` 下载（Telegram ≤20 MB、飞书 ≤20 MB，按声明+流式双重校验）→ `ctx.fileUploads.uploadStream` 换 `receiptId` → 作为 Chat 的 `file` part 提交；单条最多 4 个、累计 ≤20 MiB；失败回提示且不丢文字。
+- **出站文件回传**：只回传本回合成功写入（`write` / `edit` / `str_replace_editor`）或 `deliverables/presented` 的文件；读取走宿主 `workspaceFiles`（回退 `fs`），单文件失败只提示该文件；Telegram `sendDocument`、飞书 `file.create` + `message.create`。
+- **`/export`**：复用宿主已授权的 `/api/session.export` 内部路由，ZIP ≤32 MiB 直接发回聊天。
+- **会话命令**：`/rename`、`/fork`、`/mute`、`/unmute`、`/unbind`、`/history`（最近 10 条对话）。
+- **限流与配额**：每聊天每分钟消息数（默认 30，只提示一次）、每账号每日注入次数（默认 300，命令/交互不占额度）；均可经插件 config 配置。
+- **补发绑定校验**：自动补发前校验会话仍绑定到原账号/聊天，换绑或解绑的 journal 记录标 `blocked`，不会把结果发到别的聊天。
+- **测试**：Telegram 29 → 37、飞书 16 → 20、命令 11 → 16；离线 smoke 31 → 36（文件入站/回传、限流、导出）。
+
+### 变更
+
+- 版本升到 `0.3.0`；`cordis.patch.yml` 增加 `rateLimitPerMinute` 与 `dailyInjectCap`。
+- `ChannelAdapter` 的 `sendFile` 由「M2 预留」改为正式能力；新增可选 `addStatusReaction` / `sendAction` 声明（M1 已实现）。
+- 文件/图片注入统一走 `buildPromptContent`（文本 + image part + file part）。
+
+### 安全
+
+- 文件读取只通过宿主 `workspaceFiles`（或旧宿主 `fs` 服务），不接受 IM 侧传入的任意路径；文件名只保留 basename。
+- 入站文件上限、出站 32 MiB 上限、ZIP 32 MiB 上限均在插件侧再校验一次，避免把平台/宿主限制之外的数据塞进内存。
+- 补发前绑定校验，避免换绑后把旧会话结果发到新聊天。
+
+### 已知限制
+
+- 未做真机 / 真实开放平台联调（全部假 fetch / 假 SDK 离线验证）。
+- 文件入站只在 Telegram / 飞书生效（其余渠道 M3 随渠道补）；不做图片生成/相册聚合、不做流式文件、不做文件预览。
+- 扫码接入在 M3；Discord / Slack 在 M4。
+- 同一 DSH 实例面向一个人（互信小团队群聊可用）；不做多租户、用户级配额与公网入口。
+
 ## 0.2.0 — 2026-10-26
 
 M1：**飞书 / Lark + 图片输入 + 按钮回调 + 命令补齐**（仍不做真机联调，全部离线验证）。

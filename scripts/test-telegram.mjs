@@ -178,7 +178,9 @@ function makeChannel (router, { cursorDir, log, token = TOKEN } = {}) {
   })
 }
 
-async function waitFor (predicate, label, timeoutMs = 3000) {
+// 默认 8s：CI 上三个测试文件并行 + 高负载时，轮询/下载桩的调度可能超过 3s；
+// 断言本身是事件驱动的，超时只是「还没发生」的兜底，不当成性能断言。
+async function waitFor (predicate, label, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (await predicate()) return
@@ -391,7 +393,9 @@ test('入站归一化：私聊 / 群回复 / @mention / topic / 媒体 / 忽略�
     assert.equal(doc.media[0].kind, 'file')
     assert.equal(doc.media[0].mediaType, 'application/pdf')
     assert.equal(doc.media[0].name, 'passwd')
-    assert.equal(doc.media[0].data, undefined)
+    // M2：非图片 document 下载字节（baseRoutes 的下载桩返回 JPEG 魔数字节，文件不校验魔数）
+    assert.ok(doc.media[0].data instanceof Uint8Array)
+    assert.ok(doc.media[0].data.length > 0)
 
     assert.equal(photo.text, '看图')
     assert.equal(photo.addressed, true)
@@ -679,7 +683,7 @@ test('图片入站：photo 取最大档 → getFile → 禁止重定向下载 �
   }
 })
 
-test('图片入站：image/* document 下载（流式边读边限），非图片 document 只留元数据', async () => {
+test('图片入站：image/* document 下载（流式边读边限）；非图片 document 走文件下载', async () => {
   const updates = createUpdateQueue()
   const png = pngBytes(40)
   const router = createFetchRouter(baseRoutes(updates, {
@@ -721,12 +725,16 @@ test('图片入站：image/* document 下载（流式边读边限），非图片
     assert.equal(imageDoc.media[0].mediaType, 'image/png')
     assert.equal(imageDoc.media[0].name, 'a.png')
     assert.deepEqual(Array.from(imageDoc.media[0].data), Array.from(png))
-    assert.match(router.last('download').url, /\/documents\/file_7\.png$/)
+    assert.match(router.method('download')[0].url, /\/documents\/file_7\.png$/)
 
+    // M2：非图片 document 也下载字节，kind='file'，文字保留
+    assert.equal(pdfDoc.text, '看 pdf')
     assert.equal(pdfDoc.media[0].kind, 'file')
     assert.equal(pdfDoc.media[0].mediaType, 'application/pdf')
-    assert.equal(pdfDoc.media[0].data, undefined)
-    assert.equal(router.method('getFile').length, 1, '非图片 document 不下载')
+    assert.equal(pdfDoc.media[0].name, 'a.pdf')
+    assert.ok(pdfDoc.media[0].data instanceof Uint8Array)
+    assert.ok(pdfDoc.media[0].data.length > 0)
+    assert.equal(router.method('getFile').length, 2, '图片与文件都下载')
   } finally {
     await adapter.stop()
   }
@@ -1222,13 +1230,344 @@ test('addStatusReaction：状态→表情映射、cancelled 移除、缺 message
   assert.ok(logs.every((line) => !line.includes(TOKEN)))
 })
 
-test('M1 能力面：可选方法都挂在 adapter 上，且不影响原有必选方法', () => {
+test('M1/M2 能力面：可选方法都挂在 adapter 上，且不影响原有必选方法', () => {
   const adapter = makeChannel(createFetchRouter({}))
   assert.equal(typeof adapter.sendChoices, 'function')
+  assert.equal(typeof adapter.sendFile, 'function')
   assert.equal(typeof adapter.sendAction, 'function')
   assert.equal(typeof adapter.addStatusReaction, 'function')
   assert.equal(adapter.typingIntervalMs, 5000)
   assert.doesNotThrow(() => assertAdapter(adapter))
   assert.equal(typeof adapter.send, 'function')
   assert.equal(typeof adapter.probe, 'function')
+})
+
+// ---------------------------------------------------------------- M2 文件入站
+
+const MAX_FILE_BYTES = 20 * 1024 * 1024
+
+/** 任意文件字节（PDF 魔数 + 填充；文件入站不校验魔数，这里只为贴近真实）。 */
+function fileBytes (padding = 40) {
+  const bytes = new Uint8Array(5 + padding)
+  bytes.set([0x25, 0x50, 0x44, 0x46, 0x2d]) // %PDF-
+  for (let index = 5; index < bytes.length; index += 1) bytes[index] = index % 251
+  return bytes
+}
+
+test('文件入站：document 下载成功 → media kind=file + data + basename + mediaType，文字保留', async () => {
+  const updates = createUpdateQueue()
+  const pdf = fileBytes(120)
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/file_9.pdf', file_size: pdf.length }),
+    download: async () => bytesResponse(pdf, { headers: { 'content-length': String(pdf.length) } }),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 600,
+      message: {
+        message_id: 600,
+        chat: { id: 777, type: 'private' },
+        from: { id: 9, username: 'alice' },
+        caption: '看这个报告',
+        document: { file_id: 'doc-1', mime_type: 'application/pdf', file_name: '../../etc/quarterly.pdf', file_size: pdf.length },
+      },
+    }])
+    await waitFor(() => seen.length === 1, '文件消息')
+    const msg = seen[0]
+    assert.equal(msg.text, '看这个报告', '文字与文件都要保留')
+    assert.equal(msg.media.length, 1)
+    assert.equal(msg.media[0].kind, 'file')
+    assert.equal(msg.media[0].mediaType, 'application/pdf')
+    assert.equal(msg.media[0].name, 'quarterly.pdf', '文件名只保留 basename')
+    assert.deepEqual(Array.from(msg.media[0].data), Array.from(pdf))
+
+    assert.equal(router.method('getFile').length, 1)
+    assert.equal(router.last('getFile').body.file_id, 'doc-1')
+    const download = router.last('download')
+    assert.equal(download.init.redirect, 'error', '带 token 的下载 URL 禁止跟随重定向')
+    assert.ok(download.url.endsWith('/documents/file_9.pdf'))
+    assert.equal(router.method('sendMessage').length, 0, '成功下载不回提示')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('文件入站文件名清洗：缺 file_name 用 file_path basename，超长截断，控制字符剔除', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/file_path_name.zip', file_size: 10 }),
+    download: async () => bytesResponse(fileBytes(10)),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([
+      // 没有 file_name → 回退 file_path 的 basename
+      {
+        update_id: 610,
+        message: {
+          message_id: 610, chat: { id: 777, type: 'private' }, from: { id: 9 },
+          document: { file_id: 'a', mime_type: 'application/zip' },
+        },
+      },
+      // 超长文件名 → 截断到 120 字符以内；控制字符被剔除
+      {
+        update_id: 611,
+        message: {
+          message_id: 611, chat: { id: 777, type: 'private' }, from: { id: 9 },
+          document: { file_id: 'b', mime_type: 'text/plain', file_name: `${'长'.repeat(200)}\u0007.txt` },
+        },
+      },
+    ])
+    await waitFor(() => seen.length === 2, '两条文件消息')
+    assert.equal(seen[0].media[0].name, 'file_path_name.zip')
+    const longName = seen[1].media[0].name
+    assert.ok(longName.length <= 120, '文件名长度截断')
+    assert.ok(!longName.includes('\u0007'), '控制字符被剔除')
+    assert.ok(longName.endsWith('.txt'))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('文件超 20MB：声明大小 / content-length 超限都回提示且文字不丢', async () => {
+  const updates = createUpdateQueue()
+  let mode = 'declared'
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/big.bin', file_size: mode === 'declared' ? MAX_FILE_BYTES + 1 : 1024 }),
+    download: async () => bytesResponse(fileBytes(10), { headers: { 'content-length': String(MAX_FILE_BYTES + 1) } }),
+  }))
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 620,
+      message: {
+        message_id: 620, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        text: '超大文件也要有文字',
+        document: { file_id: 'big', mime_type: 'application/octet-stream', file_name: 'big.bin', file_size: MAX_FILE_BYTES + 1 },
+      },
+    }])
+    await waitFor(() => seen.length === 1, '文字仍被投递')
+    assert.equal(seen[0].text, '超大文件也要有文字')
+    assert.equal(seen[0].media, undefined)
+    assert.equal(seen[0].context.fileError, true)
+    assert.equal(router.method('getFile').length, 0, '声明超限不该再请求 getFile')
+    assert.equal(router.method('download').length, 0)
+    assert.match(router.last('sendMessage').body.text, /20MB/)
+    assert.match(router.last('sendMessage').body.text, /已忽略这个文件/)
+
+    // content-length 超限：getFile 的 file_size 很小，但响应头超限
+    mode = 'header'
+    updates.push([{
+      update_id: 621,
+      message: {
+        message_id: 621, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        text: '第二种超限',
+        document: { file_id: 'big2', mime_type: 'application/octet-stream', file_name: 'big2.bin', file_size: 1024 },
+      },
+    }])
+    await waitFor(() => seen.length === 2, '第二条文字')
+    assert.equal(seen[1].text, '第二种超限')
+    assert.equal(seen[1].media, undefined)
+    assert.equal(router.method('download').length, 1)
+    assert.match(router.last('sendMessage').body.text, /20MB/)
+    assert.ok(logs.every((line) => !line.includes(TOKEN)))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('文件下载非 200 / 重定向被拒：回提示、文字不丢、不重试、token 不进日志', async () => {
+  const updates = createUpdateQueue()
+  let mode = 'status'
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/doc.pdf', file_size: 100 }),
+    download: async () => {
+      if (mode === 'status') return bytesResponse(fileBytes(5), { status: 404 })
+      // redirect:'error' 下 fetch 以 TypeError 拒绝；故意把 token 塞进错误文本，验证日志脱敏
+      throw new Error(`fetch failed: redirect to https://evil.example/bot${TOKEN}/file/documents/doc.pdf`)
+    },
+  }))
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    // 逐条推：两条一起推时轮询会连续处理，mode 来不及切换
+    updates.push([{
+      update_id: 630,
+      message: {
+        message_id: 630, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        text: '404 也要有文字',
+        document: { file_id: 'd1', mime_type: 'application/pdf', file_name: 'doc.pdf' },
+      },
+    }])
+    await waitFor(() => seen.length === 1, '第一条')
+    mode = 'redirect'
+    updates.push([{
+      update_id: 631,
+      message: {
+        message_id: 631, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        text: '重定向也要有文字',
+        document: { file_id: 'd2', mime_type: 'application/pdf', file_name: 'doc.pdf' },
+      },
+    }])
+    await waitFor(() => seen.length === 2, '第二条')
+    assert.deepEqual(seen.map((msg) => msg.text), ['404 也要有文字', '重定向也要有文字'])
+    assert.ok(seen.every((msg) => msg.media === undefined && msg.context.fileError === true))
+    assert.equal(router.method('download').length, 2, '每条只尝试一次，不重试')
+    assert.ok(router.method('download').every((call) => call.init.redirect === 'error'))
+    assert.match(router.last('sendMessage').body.text, /文件下载失败/)
+    const text = JSON.stringify(logs)
+    assert.ok(!text.includes(TOKEN))
+    assert.ok(!text.includes('TEST-TOKEN'))
+    assert.ok(!text.includes('evil.example'))
+    assert.equal(adapter.canDeliverDeferred(), true)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('文件入站：群里没 @bot 不下载不提示；voice/audio 只回提示、不进 media', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    // 逐条推 + 事件驱动等待：不依赖两条 update 的处理先后，CI 高负载下也不会等固定时长。
+    updates.push([{
+      update_id: 640,
+      message: {
+        message_id: 640, chat: { id: -1001, type: 'group' }, from: { id: 12 },
+        document: { file_id: 'g1', mime_type: 'application/pdf', file_name: 'group.pdf' },
+      },
+    }])
+    await waitFor(() => seen.length === 1, '只有未 addressed 的群文件被投递')
+    updates.push([{
+      update_id: 641,
+      message: {
+        message_id: 641, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        voice: { file_id: 'v1', mime_type: 'audio/ogg', file_size: 1000, duration: 3 },
+      },
+    }])
+    await waitFor(() => router.method('sendMessage').length === 1, 'voice 回了一条提示')
+    // 未 addressed：保留元数据占位交给引擎判准入（不下载、不提示）
+    assert.equal(seen[0].addressed, false)
+    assert.equal(seen[0].media[0].kind, 'file')
+    assert.equal(seen[0].media[0].name, 'group.pdf')
+    assert.equal(seen[0].media[0].data, undefined)
+    // voice：没有字节，不能进 media（引擎会把 kind:'file' 当文件上传，没有 data 会整条失败）
+    assert.match(router.last('sendMessage').body.text, /暂不支持该类型的媒体/)
+    assert.equal(router.method('getFile').length, 0, '未 addressed 与 voice 都不下载')
+    // 约束：addressed 消息里 kind:'file' 必须有 data（否则 engine 会当空文件上传）
+    assert.ok(seen.filter((msg) => msg.addressed).every((msg) => (msg.media || []).every((item) => item.kind !== 'file' || item.data instanceof Uint8Array)))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+// ---------------------------------------------------------------- M2 文件出站
+
+test('sendFile：multipart 字段 document/chat_id/message_thread_id，文件名清理与截断', async () => {
+  const router = createFetchRouter({ sendDocument: async () => ok({ message_id: 77 }) })
+  const adapter = makeChannel(router)
+  const pdf = fileBytes(64)
+  const controller = new AbortController()
+  await assert.doesNotReject(adapter.sendFile('-1001:7', { name: '../../etc/report.pdf', data: pdf }, controller.signal))
+
+  const call = router.last('sendDocument')
+  assert.ok(call.url.endsWith('/sendDocument'))
+  assert.equal(call.init.method, 'POST')
+  assert.equal(call.init.headers, undefined, '不要把 content-type 写死：boundary 由 FormData 生成')
+  assert.ok(call.init.signal instanceof AbortSignal)
+  assert.ok(call.init.body instanceof FormData)
+  assert.equal(call.init.body.get('chat_id'), '-1001')
+  assert.equal(call.init.body.get('message_thread_id'), '7')
+  const part = call.init.body.get('document')
+  assert.equal(part.name, 'report.pdf', '文件名只保留 basename')
+  assert.equal(part.size, pdf.length)
+  assert.deepEqual(Array.from(new Uint8Array(await part.arrayBuffer())), Array.from(pdf))
+
+  // 非 topic 不带 message_thread_id；空文件名回退 file；超长文件名截断到 120 字符
+  await adapter.sendFile('777', { name: '', data: pdf })
+  let body = router.last('sendDocument').init.body
+  assert.equal(body.has('message_thread_id'), false)
+  assert.equal(body.get('document').name, 'file')
+
+  await adapter.sendFile('777', { name: `${'x'.repeat(200)}.pdf`, data: pdf })
+  body = router.last('sendDocument').init.body
+  assert.equal(body.get('document').name.length, 120)
+})
+
+test('sendFile 分类：429/400/403 → DeliveryRejected，5xx/网络 → 送达未知，token 脱敏', async () => {
+  let reply = () => ok({ message_id: 1 })
+  const router = createFetchRouter({ sendDocument: async () => reply() })
+  const adapter = makeChannel(router)
+  const pdf = fileBytes(8)
+
+  reply = () => apiError(429, 'Too Many Requests: retry after 5', { retry_after: 5 })
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: pdf }), (error) => {
+    assert.ok(error instanceof DeliveryRejected)
+    assert.equal(error.retryAfterMs, 5000)
+    assert.equal(isDefiniteSendFailure(error), true)
+    assert.match(error.message, /sendFile/)
+    assert.ok(!error.message.includes(TOKEN))
+    return true
+  })
+
+  reply = () => apiError(400, 'Bad Request: file too big')
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: pdf }), (error) => {
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+
+  reply = () => apiError(403, 'Forbidden: bot was blocked by the user')
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: pdf }), (error) => {
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+
+  reply = () => apiError(500, 'Internal Server Error')
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: pdf }), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false)
+    assert.match(error.message, /送达未知/)
+    return true
+  })
+
+  reply = () => { throw new Error(`socket hang up POST ${API_HOST}/bot${TOKEN}/sendDocument`) }
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: pdf }), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false)
+    assert.ok(!error.message.includes(TOKEN))
+    assert.ok(!(error.cause instanceof Error) || !error.cause.message.includes(TOKEN))
+    return true
+  })
+})
+
+test('sendFile 参数校验：非 Uint8Array / 空内容 / 非法 chatId 都不发请求', async () => {
+  const router = createFetchRouter({ sendDocument: async () => ok({ message_id: 1 }) })
+  const adapter = makeChannel(router)
+
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: 'not-bytes' }), /Uint8Array/)
+  await assert.rejects(adapter.sendFile('777', { name: 'a.pdf', data: new Uint8Array(0) }), /内容为空/)
+  await assert.rejects(adapter.sendFile('', { name: 'a.pdf', data: fileBytes(4) }), /chatId/)
+  await assert.rejects(adapter.sendFile('777', null), /Uint8Array/)
+  assert.equal(router.method('sendDocument').length, 0, '校验失败不发请求')
+
+  // ArrayBuffer 与 Buffer（Uint8Array 子类）都可以
+  await assert.doesNotReject(adapter.sendFile('777', { name: 'a.bin', data: fileBytes(4).buffer }))
+  await assert.doesNotReject(adapter.sendFile('777', { name: 'b.bin', data: Buffer.from(fileBytes(4)) }))
+  assert.equal(router.method('sendDocument').length, 2)
 })

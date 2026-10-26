@@ -365,7 +365,7 @@ async function buildEngine (options = {}) {
   const deliverer = new Deliverer({ journal, log: () => {}, retryDelaysMs: [0] })
   const seen = new SeenStore({ stateDir })
   seen.load()
-  const engine = new ImEngine({ ctx, accounts, router, journal, deliverer, seen, config: { mergeTimeoutSecs: 1 }, log: () => {} })
+  const engine = new ImEngine({ ctx, accounts, router, journal, deliverer, seen, config: { mergeTimeoutSecs: 1, rateLimitPerMinute: 30, dailyInjectCap: 300, ...(options.config || {}) }, log: () => {} })
   return { calls, accounts, account, router, journal, engine, ctx }
 }
 
@@ -499,6 +499,148 @@ await test('引擎：无按钮能力时菜单降级编号，回数字可回填�
   assert.ok(sent.some((text) => /IM 操作菜单/.test(text) && /1\. 会话列表/.test(text)))
   await engine.onAdapterMessage(account.id, { chatId: '57', userId: 'u1', text: '1', kind: 'dm', addressed: true, messageId: 'm2' })
   assert.ok(sent.some((text) => /宿主还没有会话/.test(text)), '回数字应执行 /sessions')
+  engine.dispose()
+})
+
+await test('引擎：入站文件走 fileUploads 换 receiptId 并提交', async () => {
+  const uploads = []
+  const prompts = []
+  const services = {
+    fileUploads: {
+      uploadStream: async ({ sessionId, name, data }) => {
+        const chunks = []
+        for await (const chunk of data) chunks.push(Buffer.from(chunk))
+        uploads.push({ sessionId, name, bytes: Buffer.concat(chunks) })
+        return { receiptId: 'rcpt-1' }
+      },
+    },
+    sessionController: { prompt: async (request) => { prompts.push(request); return { accepted: true } } },
+  }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {}, send: async () => {},
+  }
+  engine.registerAdapter(account.id, adapter)
+  const bytes = new Uint8Array([1, 2, 3, 4, 5])
+  await engine.onAdapterMessage(account.id, {
+    chatId: '61', userId: 'u1', text: '看下这份表', kind: 'dm', addressed: true, messageId: 'm-f1',
+    media: [{ kind: 'file', data: bytes, name: '/etc/passwd.txt' }],
+  })
+  assert.equal(uploads.length, 1)
+  assert.equal(uploads[0].name, 'passwd.txt', '文件名必须只保留 basename')
+  assert.equal(uploads[0].bytes.length, 5)
+  assert.equal(prompts.length, 1)
+  const filePart = prompts[0].content.find((part) => part.type === 'file')
+  assert.equal(filePart?.receiptId, 'rcpt-1')
+  assert.match(prompts[0].content.find((part) => part.type === 'text').text, /看下这份表/)
+  engine.dispose()
+})
+
+await test('引擎：文件累计超 20MiB 拒绝提交', async () => {
+  const services = { fileUploads: { uploadStream: async () => ({ receiptId: 'x' }) }, sessionController: { prompt: async () => ({ accepted: true }) } }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const sent = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {}, send: async (chatId, text) => { sent.push(text) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  await engine.onAdapterMessage(account.id, {
+    chatId: '62', userId: 'u1', text: '', kind: 'dm', addressed: true, messageId: 'm-f2',
+    media: [{ kind: 'file', data: new Uint8Array(21 * 1024 * 1024), name: 'big.bin' }],
+  })
+  assert.ok(sent.some((text) => /20 MiB|文件/.test(text)), '应提示超限')
+  engine.dispose()
+})
+
+await test('引擎：本回合写入的文件在回复后回传', async () => {
+  const readPaths = []
+  const services = {
+    workspaceFiles: {
+      readAll: async (scope, path) => {
+        readPaths.push({ scope, path })
+        return { data: Buffer.from('# hello'), offset: 0, eof: true }
+      },
+    },
+  }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const files = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {}, send: async () => {},
+    sendFile: async (chatId, file) => { files.push({ chatId, ...file }) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  await engine.onAdapterMessage(account.id, { chatId: '63', userId: 'u1', text: '生成报告', kind: 'dm', addressed: true, messageId: 'm1' })
+  await engine.merge.flush(`${account.id}\u0000dm\u000063`)
+  const record = engine.router.find(account.id, 'dm', '63')
+  const closing = { type: 'assistant/message', data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '写好了' }] } } }
+  const session = {
+    id: record.sessionId,
+    header: { cwd: root },
+    events: [
+      { type: 'tool/call', data: { turn: 1, name: 'write', callId: 'c1', arguments: JSON.stringify({ file_path: 'report.md', content: '# hello' }) } },
+      { type: 'tool/result', surfaceOp: 'append', data: { turn: 1, message: { source: { callId: 'c1' } } } },
+      closing,
+    ],
+  }
+  await engine.onSessionEvent(session, closing)
+  assert.equal(readPaths.length, 1)
+  assert.equal(readPaths[0].path, 'report.md')
+  assert.equal(files.length, 1)
+  assert.equal(files[0].name, 'report.md')
+  assert.equal(Buffer.from(files[0].data).toString(), '# hello')
+  engine.dispose()
+})
+
+await test('引擎：每分钟消息限流只提示一次', async () => {
+  const { accounts, account, engine } = await buildEngine({ config: { rateLimitPerMinute: 2 } })
+  accounts.addAllowed(account.id, 'u1')
+  const sent = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {}, send: async (chatId, text) => { sent.push(text) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  for (let i = 0; i < 4; i += 1) {
+    await engine.onAdapterMessage(account.id, { chatId: '64', userId: 'u1', text: `m${i}`, kind: 'dm', addressed: true, messageId: `m-${i}` })
+  }
+  assert.equal(sent.filter((text) => /消息太频繁/.test(text)).length, 1, '限流提示只应发一次')
+  engine.dispose()
+})
+
+await test('引擎：/export 复用宿主内部路由并把 ZIP 发回聊天', async () => {
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3])
+  const services = {
+    connection: {
+      createSharedFetchHandler: () => ({
+        fetch: async (request) => new Response(zip, { status: 200, headers: { 'content-type': 'application/zip' } }),
+      }),
+    },
+  }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const sent = []
+  const sentFiles = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {},
+    send: async (chatId, text) => { sent.push(text) },
+    sendFile: async (chatId, file) => { sentFiles.push(file) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  await engine.onAdapterMessage(account.id, { chatId: '65', userId: 'u1', text: 'hi', kind: 'dm', addressed: true, messageId: 'm1' })
+  await engine.merge.flush(`${account.id}\u0000dm\u000065`)
+  const record = engine.router.find(account.id, 'dm', '65')
+  const text = await engine.exportSession({ account, kind: 'dm', chatId: '65', record })
+  assert.match(text, /已导出/)
+  assert.equal(sentFiles.length, 1)
+  assert.match(sentFiles[0].name, /\.zip$/)
+  assert.equal(sentFiles[0].data.length, zip.length)
   engine.dispose()
 })
 
