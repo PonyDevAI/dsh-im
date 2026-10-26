@@ -10,6 +10,7 @@
 // 运行：node --test scripts/test-qr.mjs
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { inflateSync } from 'node:zlib'
 
 import { createConnector as createFeishu } from '../lib/engine/qr/connectors/feishu.js'
 import { createConnector as createDingtalk } from '../lib/engine/qr/connectors/dingtalk.js'
@@ -17,6 +18,13 @@ import { createConnector as createWecom } from '../lib/engine/qr/connectors/weco
 import { createConnector as createWeixin } from '../lib/engine/qr/connectors/weixin.js'
 import { PairingHub, createPairingHub, FAILURE_CODES, PAIRING_PHASES } from '../lib/engine/qr/hub.js'
 import { renderQrDataUrl, isRasterQr, MISSING_QR_DEPENDENCY } from '../lib/engine/qr/render.js'
+import {
+  encodeQrMatrix,
+  matrixToPixels,
+  renderQrPngDataUrl,
+  QR_MAX_VERSION,
+  QR_QUIET_ZONE,
+} from '../lib/engine/qr/qr-encode.js'
 
 // ---------------------------------------------------------------- 假数据（一眼可辨的测试值）
 
@@ -396,19 +404,166 @@ test('weixin connector：ret=1 视为 pending，expired→expired，其余非零
 
 // ================================================================ render
 
-test('render：空内容直接拒绝；缺可选依赖时抛「请安装可选依赖 qrcode」，装了就返回 data URL', async () => {
-  await assert.rejects(() => renderQrDataUrl(''), /二维码内容为空/)
-  await assert.rejects(() => renderQrDataUrl(null), /二维码内容为空/)
-  assert.equal(isRasterQr(FAKE_QR_IMAGE), true)
-  assert.equal(isRasterQr('https://example.invalid/qr'), false)
+// ---------------------------------------------------------------- 内置二维码编码器 + PNG
 
-  const outcome = await renderQrDataUrl(QR_PAYLOAD).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }))
-  if (outcome.ok) {
-    assert.match(outcome.value, /^data:image\/png;base64,/)
-  } else {
-    assert.equal(outcome.error.message, MISSING_QR_DEPENDENCY)
-    assert.match(outcome.error.message, /请安装可选依赖 qrcode/)
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n += 1) {
+    let c = n
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    table[n] = c >>> 0
   }
+  return table
+})()
+
+function crc32 (buffer) {
+  let c = 0xffffffff
+  for (const byte of buffer) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** 解析并校验 PNG data URL：签名 / chunk CRC / IHDR / IEND / 行滤波。 */
+function decodePng (dataUrl) {
+  assert.match(dataUrl, /^data:image\/png;base64,/)
+  const png = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64')
+  assert.deepEqual([...png.subarray(0, 8)], PNG_SIGNATURE, 'PNG 签名')
+
+  let offset = 8
+  const chunks = []
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset)
+    const type = png.subarray(offset + 4, offset + 8).toString('ascii')
+    const data = png.subarray(offset + 8, offset + 8 + length)
+    const crc = png.readUInt32BE(offset + 8 + length)
+    const expected = crc32(Buffer.concat([png.subarray(offset + 4, offset + 8), data]))
+    assert.equal(crc, expected, `chunk ${type} CRC`)
+    chunks.push({ type, data })
+    offset += 12 + length
+  }
+  assert.equal(chunks[0].type, 'IHDR')
+  assert.equal(chunks.at(-1).type, 'IEND')
+
+  const ihdr = chunks[0].data
+  const width = ihdr.readUInt32BE(0)
+  const height = ihdr.readUInt32BE(4)
+  const raw = inflateSync(Buffer.concat(chunks.filter((chunk) => chunk.type === 'IDAT').map((chunk) => chunk.data)))
+  const stride = width + 1
+  assert.equal(raw.length, stride * height, 'IDAT 解压长度')
+  const pixels = Buffer.alloc(width * height)
+  for (let y = 0; y < height; y += 1) {
+    assert.equal(raw[y * stride], 0, '行滤波应为 0')
+    raw.copy(pixels, y * width, y * stride + 1, y * stride + 1 + width)
+  }
+  return { png, width, height, depth: ihdr[8], colorType: ihdr[9], pixels, chunks }
+}
+
+test('render：没有 qrcode 也出 PNG（内置编码器兜底），不再抛缺依赖错', async () => {
+  const qrcodeInstalled = await import('qrcode').then(() => true, () => false)
+  const dataUrl = await renderQrDataUrl(QR_PAYLOAD)
+  assert.match(dataUrl, /^data:image\/png;base64,/)
+
+  const image = decodePng(dataUrl)
+  assert.equal(image.depth, 8)
+  assert.equal(image.width, image.height)
+  assert.ok(image.width >= 200 && image.width <= 300, `宽度约 240，实际 ${image.width}`)
+
+  // 兼容常量仍导出，但不再作为失败路径
+  assert.match(MISSING_QR_DEPENDENCY, /qrcode/)
+  if (!qrcodeInstalled) {
+    // 没有可选依赖时完全走内置编码器：必须与内置输出逐字节一致
+    assert.equal(dataUrl, renderQrPngDataUrl(QR_PAYLOAD))
+  }
+})
+
+test('encodeQrMatrix：版本选择、定位/时序/暗模块结构正确', () => {
+  const short = encodeQrMatrix('a')
+  assert.equal(short.version, 1)
+  assert.equal(short.size, 21)
+  assert.ok(short.maskPattern >= 0 && short.maskPattern <= 7)
+
+  // 三个定位图案：中心 3×3 黑 → 白环 → 外圈黑（沿中心行检查）
+  const finderRow = (matrix, cx, cy) => matrix.modules[cy][cx] === 1
+    && matrix.modules[cy][cx + 1] === 1
+    && matrix.modules[cy][cx + 2] === 0
+    && matrix.modules[cy][cx + 3] === 1
+  assert.ok(finderRow(short, 3, 3), '左上定位图案')
+  assert.ok(finderRow(short, 17, 3), '右上定位图案')
+  assert.ok(finderRow(short, 3, 17), '左下定位图案')
+
+  // 时序图案：第 6 行/列交替（跳过定位图案占用的区段）
+  for (let i = 8; i < short.size - 8; i += 1) {
+    assert.equal(short.modules[6][i], i % 2 === 0 ? 1 : 0, `时序行 ${i}`)
+    assert.equal(short.modules[i][6], i % 2 === 0 ? 1 : 0, `时序列 ${i}`)
+  }
+  // 固定暗模块
+  assert.equal(short.modules[short.size - 8][8], 1)
+  // 不同掩码得到不同矩阵（掩码生效）
+  const masked = encodeQrMatrix('a', { maskPattern: short.maskPattern === 0 ? 1 : 0 })
+  assert.notDeepEqual(masked.modules, short.modules)
+
+  // 版本随内容增长，且不超过上限
+  const long = encodeQrMatrix('dsh-im scan '.repeat(14))
+  assert.ok(long.version > 1 && long.version <= QR_MAX_VERSION)
+  assert.equal(long.size, long.version * 4 + 17)
+})
+
+test('encodeQrMatrix：中文/emoji 走 UTF-8 byte mode，超长文本抛清晰错误且不回显内容', () => {
+  const chinese = encodeQrMatrix('扫码绑定测试：微信/飞书/钉钉')
+  assert.ok(chinese.version >= 2, '中文按 UTF-8 字节计，版本应大于 1')
+  assert.equal(chinese.textBytes, Buffer.byteLength('扫码绑定测试：微信/飞书/钉钉', 'utf8'))
+  const emoji = encodeQrMatrix('emoji 😀🔐 test')
+  assert.ok(emoji.version >= 2)
+
+  const huge = 'q'.repeat(2000)
+  assert.throws(() => encodeQrMatrix(huge), (error) => {
+    assert.match(error.message, /过长/)
+    assert.ok(error.message.includes(String(QR_MAX_VERSION)))
+    assert.ok(!error.message.includes('qqqqqqqqqq'), '错误信息不能回显二维码内容')
+    return true
+  })
+})
+
+test('render：PNG 像素与矩阵一致、quiet zone ≥4 模块、黑白四色正确', () => {
+  const text = 'https://example.invalid/scan?code=TEST-PNG-0001'
+  const matrix = encodeQrMatrix(text)
+  const dataUrl = renderQrPngDataUrl(text)
+  const image = decodePng(dataUrl)
+  const expected = matrixToPixels(matrix, { width: 240 })
+
+  assert.equal(image.width, expected.width)
+  assert.equal(image.height, expected.height)
+  assert.equal(expected.quietZone, QR_QUIET_ZONE)
+  assert.ok(expected.quietZone >= 4)
+  assert.deepEqual(Buffer.from(image.pixels), Buffer.from(expected.pixels), '像素必须逐点一致')
+
+  // quiet zone 全白（上/左各 4 模块）
+  const quietPx = expected.quietZone * expected.scale
+  for (let y = 0; y < quietPx; y += 1) for (let x = 0; x < image.width; x += 1) assert.equal(image.pixels[y * image.width + x], 255)
+  for (let x = 0; x < quietPx; x += 1) for (let y = 0; y < image.height; y += 1) assert.equal(image.pixels[y * image.width + x], 255)
+
+  // 只有纯黑/纯白
+  const colors = new Set(image.pixels)
+  assert.deepEqual([...colors].sort((a, b) => a - b), [0, 255])
+})
+
+test('render：同一文本两次输出完全一致；不同文本输出不同', async () => {
+  const first = await renderQrDataUrl(QR_PAYLOAD)
+  const second = await renderQrDataUrl(QR_PAYLOAD)
+  assert.equal(first, second, '渲染必须确定性')
+
+  const other = await renderQrDataUrl('https://example.invalid/scan?code=TEST-PNG-0002')
+  assert.notEqual(first, other)
+})
+
+test('render：二维码明文不写入 PNG / data URL', async () => {
+  const secret = 'SECRET-QR-CONTENT-NOT-A-REAL-VALUE-0001'
+  const dataUrl = await renderQrDataUrl(secret, { width: 200 })
+  assert.ok(!dataUrl.includes(secret), 'data URL 里不能出现明文')
+  const image = decodePng(dataUrl)
+  assert.equal(image.png.includes(Buffer.from(secret, 'utf8')), false, 'PNG 字节里不能出现明文')
+  assert.equal(image.chunks.some((chunk) => ['tEXt', 'zTXt', 'iTXt'].includes(chunk.type)), false, 'PNG 不写文本块')
 })
 
 // ================================================================ PairingHub
@@ -772,6 +927,26 @@ test('PairingHub：connector 在 poll 中声明 expired → 直接 expired，不
     }, 'poll 抛 expired')
     assert.equal(view.error, 'expired')
     assert.equal(connector.state.polls, 1, 'expired 不应重试')
+  } finally {
+    hub.dispose()
+  }
+})
+
+test('PairingHub：不注入 render 时也能出真实二维码（缺 qrcode 的安装不再显示「不可用」）', async () => {
+  const connector = fakeConnector()
+  const lines = []
+  const hub = new PairingHub({
+    log: { info: (line) => lines.push(line), warn: (line) => lines.push(line), error: (line) => lines.push(line) },
+    connectors: { feishu: connector },
+    // 故意不传 render：走 render.js 默认实现
+  })
+  try {
+    const view = await hub.start('feishu')
+    assert.equal(view.phase, 'waiting')
+    assert.match(view.qrImage, /^data:image\/png;base64,/, '默认渲染必须产出 PNG')
+    const image = decodePng(view.qrImage)
+    assert.ok(image.width >= 200 && image.width <= 300)
+    assert.ok(!lines.join('\n').includes(QR_PAYLOAD), '日志不能出现二维码内容')
   } finally {
     hub.dispose()
   }

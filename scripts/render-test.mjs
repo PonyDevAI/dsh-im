@@ -598,7 +598,7 @@ if (testApi) {
     [{ online: false, receiveEnabled: true, enabled: true }, 'warn', 'account.statusConnecting'],
     [{ online: false, receiveEnabled: true, enabled: false }, 'neutral', 'account.statusStopped'],
     [{ online: true, receiveEnabled: false, enabled: true }, 'warn', 'account.statusReceivePaused'],
-    [{ online: false, receiveEnabled: true, enabled: true, lastError: 'x' }, 'danger', 'account.statusError'],
+    [{ online: false, receiveEnabled: true, enabled: true, lastError: 'x' }, 'warn', 'account.statusDisconnected'],
   ]
   check('账号状态 Tag 覆盖五种状态', statusCases.every(([account, tone, key]) => {
     const status = testApi.accountStatusOf(account, i18nZh)
@@ -612,8 +612,24 @@ if (testApi) {
   check('默认设置卡在平台卡下方', sectionSource.indexOf('DefaultsSection') > sectionSource.indexOf('PlatformCard'))
   const platformSource = source.slice(source.indexOf('function PlatformCard'), source.indexOf('function AccountRow'))
   check('账号行嵌套在平台卡展开区', platformSource.indexOf('AccountRow') >= 0 && platformSource.indexOf('imc-plist') >= 0)
-  const accountModalSource = source.slice(source.indexOf('function AccountSettingsModal'), source.indexOf('function DiagnoseModal'))
-  check('诊断入口在账号设置弹窗内', accountModalSource.indexOf("t('account.diagnose')") >= 0 && accountModalSource.indexOf('onDiagnose') >= 0)
+  check('平台手风琴行带 aria-expanded 与选中回调', platformSource.indexOf("'aria-expanded'") >= 0 && platformSource.indexOf('onToggle') >= 0 &&
+    platformSource.indexOf('selectedId') >= 0 && platformSource.indexOf('onSelect') >= 0)
+  check('旧账号设置 / 诊断 Modal 已删除', !/function AccountSettingsModal/.test(source) && !/function DiagnoseModal/.test(source) &&
+    source.indexOf("t('settingsModal.title')") === -1)
+  const inspectorSource = source.slice(source.indexOf('function AccountInspector'), source.indexOf('const SettingsSection = React.memo'))
+  check('右栏 inspector 含字段 / 更多设置 / 底部按钮', inspectorSource.indexOf('imc-insp-fields') >= 0 &&
+    inspectorSource.indexOf("t('field.cwd')") >= 0 && inspectorSource.indexOf("t('field.model')") >= 0 &&
+    inspectorSource.indexOf("t('field.permission')") >= 0 && inspectorSource.indexOf("t('defaults.privateAccess')") >= 0 &&
+    inspectorSource.indexOf("t('inspector.more')") >= 0 && inspectorSource.indexOf("t('inspector.check')") >= 0 &&
+    inspectorSource.indexOf("t('account.reconnect')") >= 0 && inspectorSource.indexOf("t('inspector.remove')") >= 0 &&
+    inspectorSource.indexOf('imc-checks') >= 0)
+  check('无选中账号时 inspector 空态', sectionSource.indexOf("t('inspector.empty')") >= 0)
+  check('两栏容器与窄屏单栏降级', /\.imc-settings-body\{[^}]*grid-template-columns:minmax\(260px,320px\) 1fr/.test(source) &&
+    /@media \(max-width:720px\)\{\.imc-settings-body\{grid-template-columns:1fr\}\}/.test(source))
+  check('默认设置入口在左栏底部（不再占整卡）', sectionSource.indexOf("className: 'imc-defaults-entry'") > sectionSource.indexOf("className: 'imc-platforms'") &&
+    sectionSource.indexOf('DefaultsSection') >= 0 && sectionSource.indexOf('defaultsOpen') >= 0)
+  check('账号 id 脱敏截断', testApi.maskAccountId('telegram_ab12cd34ef56') === 'telegram_…ef56' &&
+    testApi.maskAccountId('short') === 'short')
 
   // SegmentedTabs 走官方 primitive（adapter 只做 props 映射）
   const tabs = flattenNodes(testApi.SegmentedTabs({

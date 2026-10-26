@@ -522,28 +522,35 @@
     if (account.receiveEnabled === false) return [T('account.statusReceivePaused'), 'warn']
     if (account.online) return [T('account.statusConnected'), 'success']
     if (account.enabled === false) return [T('account.statusStopped'), 'neutral']
+    if (account.lastError) return [T('account.statusDisconnected'), 'warn']
     return [T('account.statusConnecting'), 'warn']
+  }
+  function maskId(id) {
+    var text = String(id || '')
+    if (text.length <= 12) return text
+    var underscore = text.indexOf('_')
+    return text.slice(0, Math.max(4, underscore + 1)) + '…' + text.slice(-4)
   }
   function accountRow(account, selected) {
     var status = previewStatus(account)
     var row = el('div', 'imc-arow' + (selected ? ' imc-selected' : ''))
-    var remark = btn(account.label, 'ghost')
-    remark.className += ' imc-aremark'
-    row.appendChild(remark)
+    row.setAttribute('role', 'button')
+    row.setAttribute('tabindex', '0')
+    row.setAttribute('aria-pressed', selected ? 'true' : 'false')
+    row.appendChild(el('span', 'imc-aremark', account.label))
     row.appendChild(tag(status[0], status[1]))
     row.appendChild(el('span', 'imc-arow-receive', [el('span', 'imc-inline-label', T('account.receive')), toggleSwitch(account.receiveEnabled === true)]))
-    row.appendChild(el('div', 'imc-arow-actions', [btn(T('account.settings'), 'ghost')]))
     return row
   }
-  function platformCard(meta, expanded) {
+  function platformAccordion(meta, expanded, selectedId) {
     var accounts = previewAccountsOf(meta.platform)
     var implemented = meta.implemented === true
     var canExpand = accounts.length > 0
     var card = el('div', 'imc-pcard' + (implemented ? '' : ' imc-pcard-soon') + (expanded ? ' imc-pcard-open' : ''))
     card.setAttribute('data-platform', meta.platform)
-    var head = el('div', 'imc-pcard-head')
+    var head = el('div', 'imc-phead')
     var toggle = el('button', 'imc-phead-toggle', [
-      mark(MARKS[meta.platform] || 'I', 22),
+      mark(MARKS[meta.platform] || 'I', 18),
       el('span', 'imc-pname', meta.label),
       el('span', 'imc-pcount', T('platform.counts', { n: accounts.length, m: accounts.filter(function (a) { return a.online }).length })),
       implemented ? null : tag(T('platforms.soon'), 'neutral'),
@@ -555,16 +562,58 @@
     head.appendChild(toggle)
     if (implemented) head.appendChild(btn(T('platforms.add'), 'ghost'))
     card.appendChild(head)
-    if (meta.description) card.appendChild(el('div', 'imc-pdesc', meta.description))
     if (expanded && canExpand) {
       var list = el('div', 'imc-plist')
-      accounts.forEach(function (account, index) {
-        list.appendChild(accountRow(account, meta.platform === 'telegram' && index === 0))
-      })
+      list.setAttribute('role', 'group')
+      accounts.forEach(function (account) { list.appendChild(accountRow(account, selectedId === account.id)) })
       card.appendChild(list)
-    } else if (implemented && !canExpand) {
-      card.appendChild(el('div', 'imc-pempty', T('platform.noAccounts')))
     }
+    return card
+  }
+  function inspectorPreview(account, platformLabel, index) {
+    var status = previewStatus(account)
+    var card = el('div', 'imc-inspector')
+    card.appendChild(el('div', 'imc-insp-head', [
+      el('div', 'imc-insp-title', T('inspector.title', { platform: platformLabel, n: index })),
+      tag(status[0], status[1]),
+      el('div', 'imc-insp-id', maskId(account.id)),
+    ]))
+    var fields = el('div', 'imc-insp-fields')
+    fields.appendChild(field(T('field.cwd'), account.cwd, T('placeholder.cwd')))
+    fields.appendChild(field(T('field.model'), account.assistant.model, T('placeholder.model')))
+    fields.appendChild(field(T('field.permission'), account.permission, T('placeholder.permission')))
+    var access = el('label', 'imc-field', [el('span', 'imc-flabel', T('defaults.privateAccess'))])
+    var accessSelect = el('select', 'imc-select')
+    ;[[ 'approved', T('option.accessApproved') ], [ 'all', T('option.accessAll') ]].forEach(function (item) {
+      var option = el('option', null, item[1])
+      option.value = item[0]
+      if (item[0] === account.privateAccess) option.selected = true
+      accessSelect.appendChild(option)
+    })
+    access.appendChild(accessSelect)
+    fields.appendChild(access)
+    fields.appendChild(el('label', 'imc-field imc-insp-receive', [el('span', 'imc-flabel', T('account.receive')), toggleSwitch(account.receiveEnabled === true)]))
+    card.appendChild(fields)
+    var more = el('button', 'imc-more-toggle', T('inspector.more') + ' ▸')
+    more.type = 'button'
+    more.setAttribute('aria-expanded', 'false')
+    card.appendChild(more)
+    card.appendChild(el('div', 'imc-insp-actions', [
+      btn(T('inspector.check'), 'ghost'),
+      btn(T('account.reconnect'), 'ghost'),
+      btn(T('inspector.remove'), 'danger'),
+    ]))
+    var checks = el('div', 'imc-checks')
+    ;[
+      [T('diagnose.passed'), 'success', 'credentials', '12 ms', null],
+      [T('diagnose.failed'), 'danger', 'network', '5002 ms', T('diagnose.reason', { reason: 'network' })],
+    ].forEach(function (item) {
+      checks.appendChild(el('div', 'imc-check', [
+        el('div', 'imc-check-head', [el('span', 'imc-check-id', item[2]), tag(item[0], item[1]), el('span', 'imc-check-meta', item[3])]),
+        item[4] ? el('div', 'imc-check-reason', item[4]) : null,
+      ]))
+    })
+    card.appendChild(checks)
     return card
   }
   function buildSettingsPreview() {
@@ -576,7 +625,7 @@
       el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost')]),
     ]))
 
-    // 待批准私聊：平台卡上方，warning 样式
+    // 待批准私聊：两栏上方 warning 区块
     if ((window.__dshImFixture.pending || []).length > 0) {
       var pendingBlock = el('div', 'imc-pendingblock')
       pendingBlock.setAttribute('role', 'region')
@@ -593,34 +642,21 @@
       settings.appendChild(pendingBlock)
     }
 
-    // 平台卡列表（账号嵌套在卡内，telegram 默认展开）
+    var body = el('div', 'imc-settings-body')
+    var left = el('div', 'imc-left')
     var platforms = el('div', 'imc-platforms')
     ;(window.__dshImFixture.platforms || []).forEach(function (meta) {
-      platforms.appendChild(platformCard(meta, meta.platform === 'telegram'))
+      platforms.appendChild(platformAccordion(meta, meta.platform === 'telegram', 'telegram_ab12cd34ef56'))
     })
-    settings.appendChild(platforms)
+    left.appendChild(platforms)
+    left.appendChild(el('button', 'imc-defaults-entry', T('defaults.title')))
+    body.appendChild(left)
 
-    // 新账号默认设置
-    var defaultsCard = el('div', 'imc-card')
-    defaultsCard.appendChild(el('div', 'imc-card-head', [el('span', 'imc-card-title', T('defaults.title')), el('span', 'imc-card-desc', T('defaults.desc'))]))
-    var defaults = window.__dshImFixture.defaults
-    ;[
-      ['defaults.provider', defaults.provider, 'placeholder.provider'],
-      ['defaults.model', defaults.model, 'placeholder.model'],
-      ['defaults.cwd', defaults.cwd, 'placeholder.cwd'],
-    ].forEach(function (item) {
-      defaultsCard.appendChild(el('div', 'imc-kvrow', [el('span', 'imc-kn', T(item[0])), field('', item[1], T(item[2]))]))
-    })
-    defaultsCard.appendChild(el('div', 'imc-kvrow', [
-      el('span', 'imc-kn', T('defaults.sendMode')),
-      selectField('', [[defaults.sendMode, T('option.sendQueue')]], defaults.sendMode),
-    ]))
-    defaultsCard.appendChild(el('div', 'imc-kvrow', [
-      el('span', 'imc-kn', T('defaults.commandDm')),
-      el('span', 'imc-kd', T('defaults.commandDmHint')),
-      toggleSwitch(true),
-    ]))
-    settings.appendChild(defaultsCard)
+    var right = el('div', 'imc-right')
+    var selected = (window.__dshImFixture.accounts || []).filter(function (account) { return account.id === 'telegram_ab12cd34ef56' })[0]
+    right.appendChild(inspectorPreview(selected, 'Telegram', 1))
+    body.appendChild(right)
+    settings.appendChild(body)
     root.appendChild(settings)
   }
 

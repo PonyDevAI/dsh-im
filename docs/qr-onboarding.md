@@ -27,7 +27,7 @@ lib/api.js  ──►  lib/manager.js  ──►  lib/engine/qr/hub.js（Pairing
 ```js
 /**
  * @typedef {object} QrStart
- * @property {string} qrImage       二维码 data URL（data:image/png;base64,...）；由 Host 用可选依赖 qrcode 渲染
+ * @property {string} qrImage       二维码 data URL（data:image/png;base64,...）；由 Host 在本机渲染（优先 qrcode，缺包用内置零依赖编码器）
  * @property {number} expiresAt     过期时间戳（ms）
  * @property {number} pollIntervalMs 建议轮询间隔（ms，500–10000）
  * @property {Record<string,string>} [meta] 只在 Host 内部流转的上下文（如设备码），不进 API
@@ -47,7 +47,7 @@ lib/api.js  ──►  lib/manager.js  ──►  lib/engine/qr/hub.js（Pairing
 
 - 每个 connector 文件导出 `createConnector({ platform, settings, fetchImpl, log })`，platform ∈ `feishu|dingtalk|wecom|weixin`。
 - 所有网络请求必须支持 `AbortSignal`；默认 10s 超时；失败只回静态原因码（如 `network`、`expired`、`unsupported`），不回平台正文。
-- 二维码渲染：`lib/engine/qr/render.js` 用可选依赖 `qrcode`（懒加载）把字符串渲染成 PNG data URL；缺依赖时抛清晰错误「请安装可选依赖 qrcode」。禁止调用外部二维码服务。
+- 二维码渲染：`lib/engine/qr/render.js` **优先**用可选依赖 `qrcode`（懒加载，行为不变）；缺包或运行失败时自动回落到 `lib/engine/qr/qr-encode.js` 的**内置零依赖编码器**（byte mode / UTF-8 / 纠错 M / 版本 1–10 自动选版 / 标准 8 掩码罚分 / 手写灰度 PNG + `node:zlib`），因此 `qrcode` 只是可选优化，不是扫码功能的硬依赖。禁止调用外部二维码服务。
 
 ## 3. PairingHub
 
@@ -115,4 +115,4 @@ type PairingView = {
 ## 7. 测试与安全
 
 - 离线测试：connector 注入 `fetchImpl` 假响应，覆盖 pending→scanned→success、过期、失败、取消；PairingHub 用假 connector + 假 render，覆盖重复 start、saving 不可取消、onSuccess 失败回 `failed`。
-- 安全：API 不回凭据；日志不打印设备码/二维码内容/secret；二维码渲染禁止外部服务；扫码成功只在 Host 内落库。
+- 安全：API 不回凭据；日志不打印设备码/二维码内容/secret；二维码渲染只在本机（优先 `qrcode`、缺包用内置编码器），禁止外部服务；内置编码器不把明文写进 PNG（无文本块），超长内容只回静态报错；扫码成功只在 Host 内落库。
