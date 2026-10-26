@@ -1,6 +1,6 @@
 # dsh-im · 设计草案 v1
 
-> 实现状态（2026-10-26）：**M0 骨架已落地**（Host + Telegram 渠道 + 引擎 + 客户端 + 门禁/CI），代码与验收见 [`README.md`](../README.md)、[`CHANGELOG.md`](../CHANGELOG.md)；本文继续作为设计基线，M1–M4 按 §12 推进。
+> 实现状态（2026-10-26）：**M1 已落地**（Host + 引擎 + Telegram / 飞书 / Lark 渠道 + 图片输入 + 按钮回调 + 命令补齐 + 客户端 + 门禁/CI），代码与验收见 [`README.md`](../README.md)、[`CHANGELOG.md`](../CHANGELOG.md)；M2–M4 按 §12 推进。⚠️ 未做真机 / 真实开放平台联调，全部为离线验证。
 
 
 > 目标：把飞书 / Lark、Telegram 等聊天软件接到本机 DeepSeek Harness（DSH），让你在手机上给 agent 下任务、收回复、处理工具审批、回答交互问题、收发文件。

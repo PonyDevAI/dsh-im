@@ -7,7 +7,7 @@
 
 一个聊天 = 一个可回看的 DSH 会话。手机上发一句需求，本机 agent 开始执行；要批工具、要选方案、要停任务，都在聊天里回一句即可；回到电脑打开 DSH Web，同一场会话还在。
 
-**M0 只实现 Telegram**；飞书 / Lark / 钉钉 / 企业微信 / 微信 / QQ / Discord / Slack 在 roadmap（M1–M4）。
+**M1 已支持 Telegram 与飞书 / Lark**（含图片输入、按钮审批/提问、会话/工作区/模型命令）；钉钉 / 企业微信 / 微信 / QQ / Discord / Slack 在 roadmap（M3–M4）。
 
 ## 安装
 
@@ -41,21 +41,40 @@ dsh plugin --profile web add link:/path/to/dsh-im
 
 不需要公网入口、不需要 webhook：所有渠道都走**出站长连接**。
 
+## 快速开始（飞书 / Lark）
+
+1. **建应用**：飞书开放平台 → 创建「企业自建应用」；在「凭证与基础信息」拿 **App ID / App Secret**。
+2. **开权限**（应用能力 → 权限管理）：`im:message`（收发消息）、`im:message.group_at_msg`（群聊 @）、`im:message:send_as_bot`（以应用身份发消息）、`im:resource`（读图片资源，若要图片输入）。
+3. **开事件**（事件与回调 → 事件配置）：订阅方式选**使用长连接接收事件**，添加 `im.message.receive_v1`；要按钮回调再加 `card.action.trigger`（回调订阅方式同样选长连接）。
+4. **发布版本**：创建版本并发布（企业内可用），把机器人加进目标群；群里 `@机器人 任务内容`。
+5. **添加账号**：DSH Web → 设置 → **IM** → 飞书 / Lark → 添加账号 → 填 App ID / App Secret。Lark 国际版同样支持（域名自动切换）。
+
+> 飞书适配器依赖可选包 `@larksuiteoapi/node-sdk`（已列在 `optionalDependencies`，正常安装会自动带上）。没有该包时只有飞书 / Lark 卡置灰，Telegram 不受影响。本地 `link:` 安装时依赖不会自动装进插件目录；如遇到「缺少可选依赖」，在插件目录执行 `npm i @larksuiteoapi/node-sdk` 或让 profile 里已有的同名包可被解析。
+
 ## 命令
 
-M0（0.1）内置命令：
+M1（0.2）内置命令（有按钮能力的渠道会同时给出按钮，否则降级文字序号）：
 
 | 命令 | 作用 |
 |---|---|
 | `/help` | 帮助：内置命令 + 宿主已注册命令 |
 | `/id` | 显示当前 chatId / userId（配白名单、排查问题用） |
-| `/status` | 当前会话与任务状态（运行中、排队数、工作区、模型、权限） |
+| `/status` | 当前会话与任务状态（运行中、工作区、模型） |
 | `/stop` | 停止当前任务（旁路处理，不排在任务队列后面） |
 | `/new`（`/clear`） | 换一个新会话，旧会话保留可回看 |
+| `/sessions` | 列出宿主最近会话（最多 10 条） |
+| `/session <序号\|ID>` | 接续指定会话（接续后网页里也能继续聊） |
+| `/workspaces` | 列出宿主工作区 |
+| `/workspace <序号\|路径>` | 在该工作区新建会话 |
+| `/models` | 列出可选模型（编号 + 推理档位） |
+| `/model <序号\|provider/model>` | 切换当前会话模型 |
+| `/reasoning [档位]` | 查看 / 设置推理强度 |
+| `/menu`（`/m`） | 带按钮的操作菜单（无按钮渠道降级编号，可回数字） |
 | `/delivery [retry <id>]` | 查看未送达结果 / 手动重试（送达未知不会自动重发，只能走这里） |
+| `/history` | 会话历史（M2 提供；现在可到网页回看） |
 | 宿主命令透传 | `/compact`、`/feedback`、`/goal` 等宿主注册的命令直接可用 |
 
-后续里程碑补：`/sessions`、`/session`、`/workspace`、`/model`、`/reasoning`、`/history`、`/menu`、`/export`、`/rename`、`/mute`、`/unbind`。未实现的命令会明确回复「该命令将在 x.y 提供」，不会静默忽略。
+工具审批与交互提问：有按钮能力的渠道直接点「批准 / 拒绝」或选项按钮；没有按钮时回文字关键词/序号。
 
 命令只在「整条消息以 `/` 开头且命令名在表内」时执行；普通文本里出现 `/new` 不会误触发。账号级可以分别关闭私聊 / 群聊命令（`commandPermissions.dm / group`，默认都开）。
 
@@ -108,9 +127,9 @@ $DSH_HOME/im/
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M0（0.1.0） | Telegram 闭环：长轮询、私聊准入、群聊 @、审批/提问、合并窗口、三态投递、设置页与 IM 频道面板 | ✅ 本版 |
-| M1（0.2.0） | 飞书、Lark（WebSocket 长连接、@ 判定、SDK 懒加载） | 计划 |
-| M2（0.3.0） | 文件收发、后台补发、按钮菜单、`/export`、限流 | 计划 |
+| M0（0.1.0） | Telegram 闭环：长轮询、私聊准入、群聊 @、审批/提问、合并窗口、三态投递、设置页与 IM 频道面板 | ✅ |
+| M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 本版 |
+| M2（0.3.0） | 文件收发、后台补发完整化、`/export`、限流 | 计划 |
 | M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码接入（微信默认关闭） | 计划 |
 | M4（0.5.0） | Discord、Slack | 计划 |
 
@@ -121,7 +140,7 @@ $DSH_HOME/im/
 ```bash
 npm run check                            # 语法 + i18n 键一致 + 隐私门禁 + 截图来源门禁
 npm run smoke                            # 离线引擎冒烟（fake channel，不触网）
-node --test scripts/test-telegram.mjs    # Telegram 归一化 / 分片等单测
+npm test                                 # Telegram / 飞书 / 命令 三组离线单测
 npm run check-i18n                       # 单独跑 i18n（zh/en 键完全一致）
 npm run release-notes -- /tmp/notes.md   # 从 CHANGELOG 抽当前版本作为 Release 正文
 ```

@@ -34,8 +34,8 @@ jobs:
       - name: Offline smoke (no network)
         run: npm run smoke
 
-      - name: Telegram unit tests
-        run: node --test scripts/test-telegram.mjs
+      - name: Unit tests (telegram + feishu + commands)
+        run: npm test
 
       # Trusted Publishing（OIDC）：无需 NPM_TOKEN，凭 GitHub Actions 工作流身份直接发布。
       # 前提：npm 包设置 → Trusted Publisher 已按下列身份配置（见 RELEASE.md）：

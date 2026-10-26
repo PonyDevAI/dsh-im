@@ -1,6 +1,6 @@
 {
   "name": "@ponydev/dsh-im",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH，在聊天里下任务、收回复、批工具、答问题",
   "keywords": [
     "dsh",
@@ -50,7 +50,10 @@
     "check-i18n": "node scripts/check-i18n.mjs",
     "release-notes": "node scripts/release-notes.mjs",
     "test-ui": "node scripts/render-test.mjs",
-    "test-telegram": "node --test scripts/test-telegram.mjs"
+    "test-telegram": "node --test scripts/test-telegram.mjs",
+    "test-feishu": "node --test scripts/test-feishu.mjs",
+    "test-commands": "node --test scripts/test-commands.mjs",
+    "test": "node --test scripts/test-telegram.mjs scripts/test-feishu.mjs scripts/test-commands.mjs"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -70,5 +73,8 @@
         "@deepseek-ai/dsh-client-ui-primitives"
       ]
     }
+  },
+  "optionalDependencies": {
+    "@larksuiteoapi/node-sdk": "^1.36.0"
   }
 }

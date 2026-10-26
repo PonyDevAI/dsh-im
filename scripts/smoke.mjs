@@ -325,9 +325,10 @@ await test('API：未认证 401、方法 405、未知端点 404、写操作缺�
 
 console.log('\n[dsh-im smoke] 引擎最小闭环')
 
-function fakeAgentHost (calls) {
+function fakeAgentHost (calls, services = {}) {
   const agents = new Map()
   return {
+    get: (name) => services[name],
     agents: {
       create: async ({ sessionId }) => {
         const agent = {
@@ -342,14 +343,13 @@ function fakeAgentHost (calls) {
       resume: async () => { throw new Error('not used') },
       withoutInitiator: (fn) => fn(),
     },
-    get: () => undefined,
   }
 }
 
 let engineIndex = 0
-async function buildEngine () {
+async function buildEngine (options = {}) {
   const calls = []
-  const ctx = fakeAgentHost(calls)
+  const ctx = fakeAgentHost(calls, options.services || {})
   const stateDir = join(root, `engine-${engineIndex += 1}`)
   const accounts = new AccountsStore({ stateDir })
   accounts.load()
@@ -366,7 +366,7 @@ async function buildEngine () {
   const seen = new SeenStore({ stateDir })
   seen.load()
   const engine = new ImEngine({ ctx, accounts, router, journal, deliverer, seen, config: { mergeTimeoutSecs: 1 }, log: () => {} })
-  return { calls, accounts, account, router, journal, engine }
+  return { calls, accounts, account, router, journal, engine, ctx }
 }
 
 await test('引擎：入站 → 合并 → 注入会话', async () => {
@@ -437,11 +437,78 @@ await test('引擎：未批准私聊 → 待批准、不注入', async () => {
   engine.dispose()
 })
 
+await test('引擎：按钮回调把 token 回填为命令', async () => {
+  const { accounts, account, router, engine } = await buildEngine()
+  accounts.addAllowed(account.id, 'u1')
+  const sent = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {},
+    send: async (chatId, text) => { sent.push(text) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  await engine.onAdapterMessage(account.id, { chatId: '55', userId: 'u1', text: 'hi', kind: 'dm', addressed: true, messageId: 'm1' })
+  await engine.merge.flush(`${account.id}\u0000dm\u000055`)
+  const record = router.find(account.id, 'dm', '55')
+  const token = engine.choices.create({ kind: 'command', sessionId: record.sessionId, chatId: '55', accountId: account.id, value: '/status' })
+  await engine.onAdapterMessage(account.id, { chatId: '55', userId: 'u1', text: '', kind: 'dm', addressed: true, messageId: 'bot-msg-1', actionToken: token })
+  assert.ok(sent.some((text) => /会话：im:/.test(text)), '按钮回调应执行 /status')
+  engine.dispose()
+})
+
+await test('引擎：图片消息走 sessionController.prompt 并携带 base64', async () => {
+  const prompts = []
+  const services = {
+    sessionController: { prompt: async (request) => { prompts.push(request); return { accepted: true } } },
+  }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {}, send: async () => {},
+  }
+  engine.registerAdapter(account.id, adapter)
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+  await engine.onAdapterMessage(account.id, {
+    chatId: '56', userId: 'u1', text: '帮我看这张图', kind: 'dm', addressed: true, messageId: 'm-img',
+    media: [{ kind: 'image', data: png, mediaType: 'image/png', name: 'a.png' }],
+  })
+  assert.equal(prompts.length, 1)
+  const image = prompts[0].content.find((part) => part.type === 'image')
+  assert.ok(image, '应包含图片 part')
+  assert.equal(image.mediaType, 'image/png')
+  assert.ok(image.data.length > 0)
+  assert.equal(prompts[0].content.find((part) => part.type === 'text').text, '帮我看这张图')
+  engine.dispose()
+})
+
+await test('引擎：无按钮能力时菜单降级编号，回数字可回填命令', async () => {
+  const services = {
+    sessionController: { list: async () => ({ items: [] }) },
+  }
+  const { accounts, account, engine } = await buildEngine({ services })
+  accounts.addAllowed(account.id, 'u1')
+  const sent = []
+  const adapter = {
+    id: account.id, platform: 'telegram', label: 'Bot', maxMessageLength: 4000,
+    status: () => '', start: () => {}, stop: () => {}, setMessageHandler: () => {},
+    send: async (chatId, text) => { sent.push(text) },
+  }
+  engine.registerAdapter(account.id, adapter)
+  await engine.onAdapterMessage(account.id, { chatId: '57', userId: 'u1', text: '/menu', kind: 'dm', addressed: true, messageId: 'm1' })
+  assert.ok(sent.some((text) => /IM 操作菜单/.test(text) && /1\. 会话列表/.test(text)))
+  await engine.onAdapterMessage(account.id, { chatId: '57', userId: 'u1', text: '1', kind: 'dm', addressed: true, messageId: 'm2' })
+  assert.ok(sent.some((text) => /宿主还没有会话/.test(text)), '回数字应执行 /sessions')
+  engine.dispose()
+})
+
 await test('渠道元数据：9 平台、telegram 已实现', () => {
   const platforms = listChannelMeta().map((meta) => meta.platform)
   assert.deepEqual(platforms, ['feishu', 'lark', 'dingtalk', 'wecom', 'weixin', 'qq', 'telegram', 'discord', 'slack'])
   assert.equal(getChannelMeta('telegram').implemented, true)
-  assert.equal(getChannelMeta('feishu').implemented, false)
+  assert.equal(getChannelMeta('feishu').implemented, true)
+  assert.equal(getChannelMeta('lark').implemented, true)
+  assert.equal(getChannelMeta('dingtalk').implemented, false)
 })
 
 await test('apply()：Host 装配不抛错、注册 /im 路由、可干净卸载', async () => {

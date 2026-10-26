@@ -2,6 +2,38 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.2.0 — 2026-10-26
+
+M1：**飞书 / Lark + 图片输入 + 按钮回调 + 命令补齐**（仍不做真机联调，全部离线验证）。
+
+### 新增
+
+- **飞书 / Lark 渠道**：`@larksuiteoapi/node-sdk` 懒加载（optionalDependency），WebSocket 长连接 + 事件分发；`im.message.receive_v1` 文本 / 富文本 / 图片 / 文件元数据归一化；群聊按机器人 `open_id` 判定 @；图片经 `messageResource` 下载并按魔数校验；长连接建立前只读校验凭据与 bot 身份；`probe()` 只读诊断。
+- **Telegram 图片输入**：`photo`/图片文档 → `getFile` → 下载（禁重定向、≤10 MB、魔数校验）→ 与 Chat 共用图片准入提交。
+- **图片注入管线**：图片消息绕开合并窗口，走 `sessionController.prompt` 的 `image` part（base64）；失败回固定提示、不丢文字。
+- **按钮回调**：适配器 `sendChoices` + `actionToken` 归一化；审批「批准 / 拒绝」、提问选项、`/menu` 都可点按钮（Telegram inline keyboard、飞书交互卡片）；无按钮能力自动降级文字序号，回数字可回填命令。
+- **命令补齐**：`/sessions`、`/session <n|id>`、`/workspaces`、`/workspace <n|path>`、`/models`、`/model <n|provider/model>`、`/reasoning [档位]`、`/menu`。
+- **状态反馈**：`sendAction('typing')` 与消息表情（处理中/完成/失败），失败只记日志不影响正文。
+- **测试**：Telegram 单测 14 → 29；新增飞书单测 16、命令单测 11；离线 smoke 28 → 31。
+
+### 变更
+
+- 渠道注册表：飞书 / Lark 从「即将支持」改为可用；`createChannel` 按平台把 `domain` 传给飞书适配器。
+- 版本升到 `0.2.0`；`engines.dsh` 仍为 `>=0.2.1-rc.2 <0.3.0`。
+- CI / Release 门禁统一跑 `npm test`（telegram + feishu + commands）。
+
+### 安全
+
+- 飞书 `appSecret` 全程不落日志/错误/状态/probe；图片下载只由平台返回的 `file_path` 拼接，禁止跟随重定向。
+- 按钮 token 一次性、5 分钟过期，Host 侧映射，不信任平台回调里的其它字段；旧按钮失效有明确提示。
+
+### 已知限制
+
+- 未做真机 / 真实开放平台联调（全部假 SDK / 假 fetch 离线验证）。
+- 文件收发、`/export`、限流、后台补发完整化在 M2；扫码接入在 M3。
+- 飞书文件入站只识别元数据不下载；卡片不支持表格拆分/流式更新；重启后点旧卡片可能按私聊处理（回调缓存丢失）。
+- 同一 DSH 实例面向一个人（互信小团队群聊可用）；不做多租户、用户级配额与公网入口。
+
 ## 0.1.0 — 2026-10-26
 
 首个 M0 版本：**Telegram ↔ 本机 DSH** 的可靠闭环。

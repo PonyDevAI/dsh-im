@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { DeliveryRejected, assertAdapter, isDefiniteSendFailure } from '../lib/channels/contract.js'
+import { DeliveryRejected, MAX_IMAGE_BYTES, assertAdapter, isDefiniteSendFailure } from '../lib/channels/contract.js'
 import { createTelegramChannel, parseTelegramChatId } from '../lib/channels/telegram.js'
 
 // 假 token（非真实凭据）；测试会断言它不出现在任何日志 / 错误 / status / probe 结果里。
@@ -43,6 +43,52 @@ function abortError () {
   const error = new Error('The operation was aborted')
   error.name = 'AbortError'
   return error
+}
+
+/** 图片下载响应：支持 arrayBuffer（不读流）与带 getReader 的流两种形态。 */
+function bytesResponse (bytes, { status = 200, headers = {}, body = null } = {}) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const headerMap = new Map(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), String(value)]))
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: headerMap,
+    arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    ...(body ? { body } : {}),
+  }
+}
+
+/** 最小合法 PNG / JPEG 魔数（契约按字节魔数判类型，不需要完整图片）。 */
+function pngBytes (padding = 32) {
+  const bytes = new Uint8Array(8 + padding)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  return bytes
+}
+
+function jpegBytes (padding = 32) {
+  const bytes = new Uint8Array(3 + padding)
+  bytes.set([0xff, 0xd8, 0xff])
+  return bytes
+}
+
+/** 把一段字节包成「流式」响应体，用来覆盖边读边卡上限的分支。 */
+function streamBody (bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let offset = 0
+  return {
+    getReader () {
+      return {
+        async read () {
+          if (offset >= data.length) return { done: true, value: undefined }
+          const chunk = data.slice(offset, Math.min(offset + 4, data.length))
+          offset += chunk.length
+          return { done: false, value: chunk }
+        },
+        async cancel () {},
+        releaseLock () {},
+      }
+    },
+  }
 }
 
 /** 长轮询队列：没有更新时挂起；stop() 的 abort 会立刻让它 reject，模拟真实 fetch 的中断。 */
@@ -82,12 +128,16 @@ function createUpdateQueue () {
   }
 }
 
-/** 假 fetch：按 URL 尾部的 method 路由，并记录每次调用的 URL / body / init。 */
+/**
+ * 假 fetch：按 URL 路由并记录每次调用的 URL / body / init。
+ * Bot API 按 URL 尾部 method 路由；带 token 的文件下载 URL 统一路由到 'download'。
+ */
 function createFetchRouter (routes) {
   const calls = []
   const fetchImpl = async (url, init = {}) => {
-    const method = String(url).split('/').pop()
-    const record = { method, url, body: JSON.parse(typeof init.body === 'string' ? init.body : '{}'), init }
+    const target = String(url)
+    const method = /\/file\/bot[^/]+\//.test(target) ? 'download' : target.split('/').pop()
+    const record = { method, url: target, body: JSON.parse(typeof init.body === 'string' ? init.body : '{}'), init }
     calls.push(record)
     const route = routes[method]
     if (!route) throw new Error(`未预期的 Telegram 方法：${method}`)
@@ -107,6 +157,12 @@ function baseRoutes (updates, overrides = {}) {
     getWebhookInfo: async () => ok({ url: '' }),
     getUpdates: async (_body, init) => ok(await updates.next(init?.signal)),
     sendMessage: async () => ok({ message_id: 1 }),
+    // 入站图片下载：getFile → 文件 URL（默认给 JPEG 魔数，够契约校验用）
+    getFile: async () => ok({ file_path: 'photos/file_1.jpg', file_size: 1024 }),
+    download: async () => bytesResponse(jpegBytes()),
+    answerCallbackQuery: async () => ok(true),
+    sendChatAction: async () => ok(true),
+    setMessageReaction: async () => ok(true),
     ...overrides,
   }
 }
@@ -341,8 +397,12 @@ test('入站归一化：私聊 / 群回复 / @mention / topic / 媒体 / 忽略�
     assert.equal(photo.addressed, true)
     assert.equal(photo.media.length, 1)
     assert.equal(photo.media[0].kind, 'image')
+    // M1：图片按字节魔数（JPEG）定类型，并带着下载到的字节交给宿主
     assert.equal(photo.media[0].mediaType, 'image/jpeg')
-    assert.equal(photo.media[0].data, undefined)
+    assert.ok(photo.media[0].data instanceof Uint8Array)
+    assert.ok(photo.media[0].data.length > 0)
+    // photo 的多档尺寸里取像素面积最大的一档（800×600 的 large）
+    assert.equal(router.last('getFile').body.file_id, 'large')
   } finally {
     await adapter.stop()
     rmSync(dir, { recursive: true, force: true })
@@ -569,4 +629,606 @@ test('probe：只读 getMe + getWebhookInfo，不建轮询、不发消息', asyn
   assert.deepEqual(abortedChecks.map((check) => check.status), ['passed', 'unverified', 'unverified'])
   assert.equal(abortedChecks[1].reason, 'aborted')
   assert.equal(abortedChecks[2].reason, 'aborted')
+})
+
+// ---------------------------------------------------------------- M1 图片入站
+
+test('图片入站：photo 取最大档 → getFile → 禁止重定向下载 → 魔数校验后带字节', async () => {
+  const updates = createUpdateQueue()
+  const jpeg = jpegBytes(64)
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'photos/file_9.jpg', file_size: jpeg.length }),
+    download: async () => bytesResponse(jpeg, { headers: { 'content-length': String(jpeg.length) } }),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 400,
+      message: {
+        message_id: 400,
+        chat: { id: 777, type: 'private' },
+        from: { id: 9, username: 'alice' },
+        caption: '这张图',
+        photo: [
+          { file_id: 'small', width: 90, height: 90, file_size: 100 },
+          { file_id: 'big', width: 1280, height: 960, file_size: jpeg.length },
+          { file_id: 'mid', width: 320, height: 240, file_size: 300 },
+        ],
+      },
+    }])
+    await waitFor(() => seen.length === 1, '图片消息')
+    const msg = seen[0]
+    assert.equal(msg.text, '这张图')
+    assert.equal(msg.media.length, 1)
+    assert.equal(msg.media[0].kind, 'image')
+    assert.equal(msg.media[0].mediaType, 'image/jpeg') // 按魔数，不按 mime 声明
+    assert.deepEqual(Array.from(msg.media[0].data), Array.from(jpeg))
+
+    assert.equal(router.method('getFile').length, 1)
+    assert.equal(router.last('getFile').body.file_id, 'big')
+    const download = router.last('download')
+    assert.equal(download.init.redirect, 'error', '带 token 的下载 URL 禁止跟随重定向')
+    assert.match(download.url, /^https:\/\/api\.telegram\.org\/file\/bot/)
+    assert.ok(download.url.endsWith('/photos/file_9.jpg'))
+    assert.equal(router.method('sendMessage').length, 0, '成功下载不回提示')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('图片入站：image/* document 下载（流式边读边限），非图片 document 只留元数据', async () => {
+  const updates = createUpdateQueue()
+  const png = pngBytes(40)
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/file_7.png', file_size: png.length }),
+    // 没有 content-length、只有流：覆盖边读边卡上限的分支
+    download: async () => bytesResponse(png, { body: streamBody(png) }),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([
+      {
+        update_id: 410,
+        message: {
+          message_id: 410,
+          chat: { id: 777, type: 'private' },
+          from: { id: 9 },
+          document: { file_id: 'img-doc', mime_type: 'image/png', file_name: '../../pics/a.png', file_size: png.length },
+        },
+      },
+      {
+        update_id: 411,
+        message: {
+          message_id: 411,
+          chat: { id: 777, type: 'private' },
+          from: { id: 9 },
+          text: '看 pdf',
+          document: { file_id: 'pdf-doc', mime_type: 'application/pdf', file_name: 'a.pdf' },
+        },
+      },
+    ])
+    await waitFor(() => seen.length === 2, '两条消息')
+    const [imageDoc, pdfDoc] = seen
+    assert.equal(imageDoc.text, '')
+    assert.equal(imageDoc.media.length, 1)
+    assert.equal(imageDoc.media[0].kind, 'image')
+    assert.equal(imageDoc.media[0].mediaType, 'image/png')
+    assert.equal(imageDoc.media[0].name, 'a.png')
+    assert.deepEqual(Array.from(imageDoc.media[0].data), Array.from(png))
+    assert.match(router.last('download').url, /\/documents\/file_7\.png$/)
+
+    assert.equal(pdfDoc.media[0].kind, 'file')
+    assert.equal(pdfDoc.media[0].mediaType, 'application/pdf')
+    assert.equal(pdfDoc.media[0].data, undefined)
+    assert.equal(router.method('getFile').length, 1, '非图片 document 不下载')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('图片超限：声明 file_size 超限直接回提示，不下载、文字不丢', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates))
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 420,
+      message: {
+        message_id: 420,
+        chat: { id: 777, type: 'private' },
+        from: { id: 9 },
+        caption: '超大图',
+        photo: [{ file_id: 'huge', width: 10, height: 10, file_size: MAX_IMAGE_BYTES + 1 }],
+      },
+    }])
+    await waitFor(() => seen.length === 1, '文字仍被投递')
+    assert.equal(seen[0].text, '超大图')
+    assert.equal(seen[0].media, undefined)
+    assert.equal(seen[0].context.imageError, true)
+    assert.equal(router.method('getFile').length, 0, '超限不该再请求 getFile')
+    assert.equal(router.method('download').length, 0)
+    const hint = router.last('sendMessage')
+    assert.match(hint.body.text, /10MB/)
+    assert.match(hint.body.text, /已忽略/)
+    assert.equal(hint.body.chat_id, 777)
+    assert.ok(logs.every((line) => !line.includes(TOKEN)))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('图片超限：content-length 超过上限也拒绝（不信任 getFile 的 file_size）', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'photos/big.jpg', file_size: 1024 }),
+    download: async () => bytesResponse(jpegBytes(), { headers: { 'content-length': String(MAX_IMAGE_BYTES + 1) } }),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 430,
+      message: {
+        message_id: 430, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        caption: '还是文字', photo: [{ file_id: 'x', width: 1, height: 1, file_size: 10 }],
+      },
+    }])
+    await waitFor(() => seen.length === 1, '文字仍被投递')
+    assert.equal(seen[0].text, '还是文字')
+    assert.equal(seen[0].media, undefined)
+    assert.match(router.last('sendMessage').body.text, /10MB/)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('图片下载失败：拒绝重定向、回提示、文字不丢、token 不进日志/错误', async () => {
+  const updates = createUpdateQueue()
+  let downloadCalls = 0
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'photos/file_1.jpg', file_size: 100 }),
+    download: async () => {
+      downloadCalls += 1
+      // redirect:'error' 下 fetch 会以 TypeError 拒绝，这里故意把带 token 的 URL 塞进错误
+      throw new Error(`fetch failed: redirected to https://evil.example/bot${TOKEN}/file/photos/file_1.jpg`)
+    },
+  }))
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => {
+    seen.push(msg)
+    if (msg.text === 'boom') throw new Error('handler 挂了')
+  })
+  try {
+    await adapter.start()
+    updates.push([
+      {
+        update_id: 440,
+        message: {
+          message_id: 440, chat: { id: 777, type: 'private' }, from: { id: 9 },
+          caption: '下载失败也要处理文字', photo: [{ file_id: 'f', width: 2, height: 2, file_size: 50 }],
+        },
+      },
+      { update_id: 441, message: { message_id: 441, chat: { id: 777, type: 'private' }, from: { id: 9 }, text: 'boom' } },
+      { update_id: 442, message: { message_id: 442, chat: { id: 777, type: 'private' }, from: { id: 9 }, text: 'still alive' } },
+    ])
+    await waitFor(() => seen.length === 3, '继续处理后续消息')
+    assert.equal(seen[0].text, '下载失败也要处理文字')
+    assert.equal(seen[0].media, undefined)
+    assert.equal(seen[0].context.imageError, true)
+    assert.equal(downloadCalls, 1, '下载失败不重试、也不跟随重定向发第二次请求')
+    assert.equal(router.last('download').init.redirect, 'error')
+    assert.deepEqual(seen.map((msg) => msg.text), ['下载失败也要处理文字', 'boom', 'still alive'])
+
+    const hint = router.last('sendMessage') // 最后一条 sendMessage 是第二张图的提示
+    assert.match(hint.body.text, /下载失败/)
+    const text = JSON.stringify(logs)
+    assert.ok(!text.includes(TOKEN))
+    assert.ok(!text.includes('TEST-TOKEN'))
+    assert.ok(!text.includes('evil.example'))
+    assert.ok(logs.some((line) => line.includes('图片获取失败')))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('图片格式不符（魔数不是图片）→ 回提示且不投递假图', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: 'documents/fake.jpg', file_size: 20 }),
+    download: async () => bytesResponse(new TextEncoder().encode('<html>not an image</html>')),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 450,
+      message: {
+        message_id: 450, chat: { id: 777, type: 'private' }, from: { id: 9 },
+        caption: '文字保留', photo: [{ file_id: 'fake', width: 1, height: 1 }],
+      },
+    }])
+    await waitFor(() => seen.length === 1, '文字仍被投递')
+    assert.equal(seen[0].text, '文字保留')
+    assert.equal(seen[0].media, undefined)
+    assert.match(router.last('sendMessage').body.text, /格式不受支持/)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('群里没 @bot 的图片：不下载、不提示，仍按元数据投递给引擎判准入', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{
+      update_id: 460,
+      message: {
+        message_id: 460, chat: { id: -1001, type: 'group' }, from: { id: 12 },
+        photo: [{ file_id: 'p', width: 100, height: 100 }],
+      },
+    }])
+    await waitFor(() => seen.length === 1, '未 addressed 消息仍投递')
+    assert.equal(seen[0].addressed, false)
+    assert.equal(seen[0].text, '')
+    assert.equal(seen[0].media[0].kind, 'image')
+    assert.equal(seen[0].media[0].data, undefined)
+    assert.equal(router.method('getFile').length, 0)
+    assert.equal(router.method('sendMessage').length, 0)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+// ---------------------------------------------------------------- M1 按钮回调
+
+test('按钮回调：私聊/群聊归一化，先 answerCallbackQuery 再交给 handler', async () => {
+  const updates = createUpdateQueue()
+  const order = []
+  const router = createFetchRouter(baseRoutes(updates, {
+    answerCallbackQuery: async (body) => { order.push(`answer:${body.callback_query_id}`); return ok(true) },
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => { order.push('handler'); seen.push(msg) })
+  try {
+    await adapter.start()
+    updates.push([
+      {
+        update_id: 500,
+        callback_query: {
+          id: 'cb-1',
+          from: { id: 9, username: 'alice', first_name: 'Alice' },
+          data: 'cabc123',
+          message: { message_id: 60, chat: { id: 777, type: 'private' }, text: '选一个' },
+        },
+      },
+      {
+        update_id: 501,
+        callback_query: {
+          id: 'cb-2',
+          from: { id: 10, first_name: 'Bob' },
+          data: 'cdef456',
+          message: {
+            message_id: 61, chat: { id: -1001, type: 'supergroup' }, message_thread_id: 7, text: '选一个',
+          },
+        },
+      },
+    ])
+    await waitFor(() => seen.length === 2, '两个回调')
+    await waitFor(() => router.last('getUpdates')?.body.offset === 502, 'offset 推进')
+
+    const [dm, group] = seen
+    assert.equal(dm.text, '')
+    assert.equal(dm.actionToken, 'cabc123')
+    assert.equal(dm.chatId, '777')
+    assert.equal(dm.userId, '9')
+    assert.equal(dm.username, 'alice')
+    assert.equal(dm.kind, 'dm')
+    assert.equal(dm.addressed, true)
+    assert.equal(dm.messageId, '60')
+    assert.equal(dm.context.callbackQueryId, 'cb-1')
+    assert.equal(dm.context.chatType, 'private')
+
+    assert.equal(group.text, '')
+    assert.equal(group.actionToken, 'cdef456')
+    assert.equal(group.chatId, '-1001:7')
+    assert.equal(group.userId, '10')
+    assert.equal(group.username, 'Bob')
+    assert.equal(group.kind, 'group')
+    assert.equal(group.addressed, true)
+    assert.equal(group.messageId, '61')
+
+    assert.deepEqual(router.method('answerCallbackQuery').map((call) => call.body.callback_query_id), ['cb-1', 'cb-2'])
+    // 回执必须先于业务处理（否则用户按钮一直转圈）
+    assert.deepEqual(order, ['answer:cb-1', 'handler', 'answer:cb-2', 'handler'])
+
+    const pollBody = router.last('getUpdates').body
+    assert.deepEqual(pollBody.allowed_updates, ['message', 'callback_query'])
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('回调回执失败只记日志，回调照常处理；无 data / 无 message / bot 点击都忽略', async () => {
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates, {
+    answerCallbackQuery: async () => { throw new Error(`answer failed bot${TOKEN}`) },
+  }))
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    updates.push([
+      // 回执接口故障：仍要处理
+      {
+        update_id: 510,
+        callback_query: {
+          id: 'cb-ok', from: { id: 9 }, data: 'ctoken1',
+          message: { message_id: 70, chat: { id: 777, type: 'private' } },
+        },
+      },
+      // 无 data：answer 后忽略
+      {
+        update_id: 511,
+        callback_query: {
+          id: 'cb-nodata', from: { id: 9 }, message: { message_id: 71, chat: { id: 777, type: 'private' } },
+        },
+      },
+      // 缺 message（无法归一化消息锚点）：answer 后忽略
+      {
+        update_id: 512,
+        callback_query: { id: 'cb-nomsg', from: { id: 9 }, data: 'ctoken2' },
+      },
+      // bot 自己的点击：忽略
+      {
+        update_id: 513,
+        callback_query: {
+          id: 'cb-bot', from: { id: 42, is_bot: true }, data: 'ctoken3',
+          message: { message_id: 72, chat: { id: 777, type: 'private' } },
+        },
+      },
+    ])
+    await waitFor(() => router.last('getUpdates')?.body.offset === 514, 'offset 推进到 514')
+    await waitFor(() => seen.length === 1, '只处理一个有效回调')
+    assert.equal(seen[0].actionToken, 'ctoken1')
+    assert.equal(router.method('answerCallbackQuery').length, 4, '每个回调都先回执')
+    assert.ok(logs.some((line) => line.includes('按钮回执失败')))
+    assert.ok(logs.some((line) => line.includes('缺少 data')))
+    assert.ok(logs.every((line) => !line.includes(TOKEN)))
+    assert.equal(adapter.canDeliverDeferred(), true)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+// ---------------------------------------------------------------- M1 按钮发送
+
+test('sendChoices：inline_keyboard、callback_data=token、每行 ≤2、支持 topic', async () => {
+  const router = createFetchRouter({ sendMessage: async () => ok({ message_id: 9 }) })
+  const adapter = makeChannel(router)
+  const buttons = [
+    { label: '继续', token: 'c0001' },
+    { label: '停止', token: 'c0002' },
+    { label: '查看详情', token: 'c0003' },
+    { label: '重试', token: 'c0004' },
+    { label: '取消', token: 'c0005' },
+  ]
+  await assert.doesNotReject(adapter.sendChoices('-1001:7', '请选择操作', buttons))
+  const body = router.last('sendMessage').body
+  assert.equal(body.chat_id, -1001)
+  assert.equal(body.message_thread_id, 7)
+  assert.equal(body.text, '请选择操作')
+  assert.equal(body.disable_web_page_preview, true)
+  assert.equal(body.reply_markup.inline_keyboard.length, 3)
+  assert.deepEqual(body.reply_markup.inline_keyboard.map((row) => row.length), [2, 2, 1])
+  assert.deepEqual(body.reply_markup.inline_keyboard[0], [
+    { text: '继续', callback_data: 'c0001' },
+    { text: '停止', callback_data: 'c0002' },
+  ])
+  assert.deepEqual(body.reply_markup.inline_keyboard[2], [{ text: '取消', callback_data: 'c0005' }])
+  assert.deepEqual(body.reply_markup.inline_keyboard.flat().map((cell) => cell.callback_data), buttons.map((button) => button.token))
+
+  // 超长 token（>64 字节）是硬错误：不发请求，也不截断（截断会让 token 永远匹配不上）
+  const before = router.calls.length
+  await assert.rejects(adapter.sendChoices('777', 'x', [{ label: 'a', token: 'c'.repeat(65) }]), /64 字节/)
+  await assert.rejects(adapter.sendChoices('777', 'x', []))
+  await assert.rejects(adapter.sendChoices('777', 'x', [{ label: '', token: 'c1' }]), /label/)
+  await assert.rejects(adapter.sendChoices('777', 'x', [{ label: 'a', token: '' }]), /token/)
+  await assert.rejects(adapter.sendChoices('777', '', buttons), /正文为空/)
+  assert.equal(router.calls.length, before, '校验失败不发请求')
+
+  // 按钮文字按 UTF-8 字节截断到 64 字节，且不切出半个汉字
+  await adapter.sendChoices('777', 'x', [{ label: '中'.repeat(30), token: 'c9' }])
+  const cell = router.last('sendMessage').body.reply_markup.inline_keyboard[0][0]
+  assert.ok(Buffer.byteLength(cell.text, 'utf8') <= 64)
+  assert.ok(!cell.text.includes('\uFFFD'))
+  assert.equal(cell.text, '中'.repeat(21))
+})
+
+test('图片下载：非法 file_path（路径穿越 / 无扩展名 / 空段）直接拒绝，不发下载请求', async () => {
+  const updates = createUpdateQueue()
+  const unsafePaths = ['../../etc/passwd.jpg', 'photos/no-extension', '/absolute/x.jpg', 'photos//x.jpg']
+  let fileIndex = 0
+  const router = createFetchRouter(baseRoutes(updates, {
+    getFile: async () => ok({ file_path: unsafePaths[fileIndex], file_size: 10 }),
+  }))
+  const adapter = makeChannel(router)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    for (let index = 0; index < unsafePaths.length; index += 1) {
+      updates.push([{
+        update_id: 470 + index,
+        message: {
+          message_id: 470 + index,
+          chat: { id: 777, type: 'private' },
+          from: { id: 9 },
+          caption: `路径 ${index}`,
+          photo: [{ file_id: `p${index}`, width: 2, height: 2 }],
+        },
+      }])
+      // 每条都要等它处理完，才能保证 getFile 返回对应的非法路径
+      await waitFor(() => seen.length === index + 1, `第 ${index + 1} 条消息`)
+      fileIndex = index + 1
+    }
+    assert.equal(router.method('getFile').length, unsafePaths.length)
+    assert.equal(router.method('download').length, 0, '非法 file_path 绝不拼接下载 URL')
+    assert.deepEqual(seen.map((msg) => msg.text), unsafePaths.map((_, index) => `路径 ${index}`))
+    assert.ok(seen.every((msg) => msg.context.imageError === true))
+    assert.equal(router.method('sendMessage').length, unsafePaths.length, '每条都回了提示')
+    assert.ok(router.method('sendMessage').every((call) => /下载失败/.test(call.body.text)))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendChoices 错误分类与 send 一致：429/400/403 可重试，5xx/网络为送达未知', async () => {
+  let reply = () => ok({ message_id: 1 })
+  const router = createFetchRouter({ sendMessage: async () => reply() })
+  const adapter = makeChannel(router)
+  const buttons = [{ label: 'a', token: 'c1' }]
+
+  reply = () => apiError(429, 'Too Many Requests: retry after 2', { retry_after: 2 })
+  await assert.rejects(adapter.sendChoices('777', 'hi', buttons), (error) => {
+    assert.ok(error instanceof DeliveryRejected)
+    assert.equal(error.retryAfterMs, 2000)
+    assert.equal(isDefiniteSendFailure(error), true)
+    assert.match(error.message, /sendChoices/)
+    return true
+  })
+
+  reply = () => apiError(400, 'Bad Request: message is not modified')
+  await assert.rejects(adapter.sendChoices('777', 'hi', buttons), (error) => {
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+
+  reply = () => apiError(403, 'Forbidden: bot was blocked by the user')
+  await assert.rejects(adapter.sendChoices('777', 'hi', buttons), (error) => {
+    assert.equal(isDefiniteSendFailure(error), true)
+    return true
+  })
+
+  reply = () => apiError(500, 'Internal Server Error')
+  await assert.rejects(adapter.sendChoices('777', 'hi', buttons), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false)
+    assert.match(error.message, /送达未知/)
+    return true
+  })
+
+  reply = () => { throw new Error(`socket hang up POST ${API_HOST}/bot${TOKEN}/sendMessage`) }
+  await assert.rejects(adapter.sendChoices('777', 'hi', buttons), (error) => {
+    assert.equal(error instanceof DeliveryRejected, false)
+    assert.ok(!error.message.includes(TOKEN))
+    assert.ok(!(error.cause instanceof Error) || !error.cause.message.includes(TOKEN))
+    return true
+  })
+
+  // chatId 非法：本地就拒绝，不发请求
+  const before = router.calls.length
+  await assert.rejects(adapter.sendChoices('', 'hi', buttons), /chatId/)
+  assert.equal(router.calls.length, before)
+})
+
+// ---------------------------------------------------------------- M1 状态反馈
+
+test('sendAction：typing + topic，失败只记日志不抛错', async () => {
+  let fail = false
+  const router = createFetchRouter({
+    sendChatAction: async () => {
+      if (fail) throw new Error(`sendChatAction failed bot${TOKEN}`)
+      return ok(true)
+    },
+  })
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+
+  await assert.doesNotReject(adapter.sendAction('-1001:7', 'typing'))
+  const body = router.last('sendChatAction').body
+  assert.equal(body.chat_id, -1001)
+  assert.equal(body.message_thread_id, 7)
+  assert.equal(body.action, 'typing')
+
+  fail = true
+  await assert.doesNotReject(adapter.sendAction('777', 'typing'))
+  await assert.doesNotReject(adapter.sendAction('777'))
+  await assert.doesNotReject(adapter.sendAction('777', 'upload_photo')) // 不支持的动作直接忽略
+  assert.ok(logs.some((line) => line.includes('typing 状态发送失败')))
+  assert.ok(logs.some((line) => line.includes('不支持的动作')))
+  assert.ok(logs.every((line) => !line.includes(TOKEN)))
+  assert.equal(adapter.typingIntervalMs, 5000)
+})
+
+test('addStatusReaction：状态→表情映射、cancelled 移除、缺 messageId 跳过、失败只记日志', async () => {
+  let fail = false
+  const router = createFetchRouter({
+    setMessageReaction: async () => {
+      if (fail) throw new Error(`setMessageReaction failed bot${TOKEN}`)
+      return ok(true)
+    },
+  })
+  const logs = []
+  const adapter = makeChannel(router, { log: (line) => logs.push(line) })
+  const chatId = '-1001:7'
+
+  for (const [state, emoji] of [['queued', '👀'], ['processing', '👀'], ['waiting', '🤔'], ['success', '👍'], ['error', '👎']]) {
+    assert.equal(await adapter.addStatusReaction({ chatId, messageId: '88' }, state), emoji)
+    const body = router.last('setMessageReaction').body
+    assert.equal(body.chat_id, -1001) // topic 会话只发 chat_id，不带 thread
+    assert.equal(body.message_id, 88)
+    assert.deepEqual(body.reaction, [{ type: 'emoji', emoji }])
+  }
+
+  // cancelled：移除 reaction
+  await adapter.addStatusReaction({ chatId, messageId: '89' }, 'cancelled')
+  assert.deepEqual(router.last('setMessageReaction').body.reaction, [])
+
+  // 缺 messageId / 非数字锚点 / 未知状态：不发请求
+  const before = router.calls.length
+  await assert.doesNotReject(adapter.addStatusReaction({ chatId }, 'success'))
+  await assert.doesNotReject(adapter.addStatusReaction({ chatId, messageId: 'callback:abc' }, 'success'))
+  await assert.doesNotReject(adapter.addStatusReaction({ chatId, messageId: '0' }, 'success'))
+  await assert.doesNotReject(adapter.addStatusReaction({ chatId, messageId: '90' }, 'unknown-state'))
+  await assert.doesNotReject(adapter.addStatusReaction(null, 'success'))
+  assert.equal(router.calls.length, before, '缺锚点/未知状态不发请求')
+
+  // 失败只记日志
+  fail = true
+  await assert.doesNotReject(adapter.addStatusReaction({ chatId, messageId: '91' }, 'error'))
+  assert.ok(logs.some((line) => line.includes('状态表情发送失败')))
+  assert.ok(logs.every((line) => !line.includes(TOKEN)))
+})
+
+test('M1 能力面：可选方法都挂在 adapter 上，且不影响原有必选方法', () => {
+  const adapter = makeChannel(createFetchRouter({}))
+  assert.equal(typeof adapter.sendChoices, 'function')
+  assert.equal(typeof adapter.sendAction, 'function')
+  assert.equal(typeof adapter.addStatusReaction, 'function')
+  assert.equal(adapter.typingIntervalMs, 5000)
+  assert.doesNotThrow(() => assertAdapter(adapter))
+  assert.equal(typeof adapter.send, 'function')
+  assert.equal(typeof adapter.probe, 'function')
 })

@@ -25,8 +25,8 @@ jobs:
       - name: Offline smoke (no network)
         run: npm run smoke
 
-      - name: Telegram unit tests
-        run: node --test scripts/test-telegram.mjs
+      - name: Unit tests (telegram + feishu + commands)
+        run: npm test
 
       - name: Package contents
         run: npm pack --dry-run
