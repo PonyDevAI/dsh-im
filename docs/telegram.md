@@ -27,7 +27,7 @@ M0 的 Telegram 渠道只做一件事：让 DSH 通过一个 Bot **收消息、�
    ```
    同样可以 `getWebhookInfo` 确认 `"url": ""`。
 3. **群聊可见性**：Bot 默认开启 Privacy Mode，群里只能收到 @它或回复它的消息。需要收全部消息就在 BotFather `/setprivacy` → Disable，然后把 bot 移出群再重新拉入（否则旧状态不刷新）。
-4. **添加账号**：DSH Web → 设置 → **IM 助理** → 添加 **Telegram**，粘贴 `<token>`。凭据进凭据库，`accounts.json` 只存 `<field>Ref`。
+4. **添加账号**：DSH Web → 设置 → **IM** → 添加 **Telegram**，粘贴 `<token>`。凭据进凭据库，`accounts.json` 只存 `<field>Ref`。
 5. **私聊准入**：按引擎规则，私聊默认仅「已批准」用户可驱动 agent（群里必须 @ 或回复）。
 
 ## 运行时行为

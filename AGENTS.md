@@ -75,7 +75,7 @@ npm pack --dry-run                     # 发布内容检查
 ## 6. UI 规范（DSH 原生）
 
 - 只用 `--dsw-*` token 与 DSH primitives，禁止硬编码色值 / 字号（fallback 除外）；
-- 位置：① 设置 → **IM 助理**（`settings.section`）；② **IM 频道**主面板（`sidebar.panellist` + `main` keyed + `ctx.layout.selectPanel()`）；③ 会话行平台标识（`sidebar.session.row.leading`，仅 idle 行）；打开会话用 `ctx.uiWorkspace.openSession()`；
+- 位置：① 设置 → **IM**（`settings.section`）；② **IM 频道**主面板（`sidebar.panellist` + `main` keyed + `ctx.layout.selectPanel()`）；③ 会话行平台标识（`sidebar.session.row.leading`，仅 idle 行）；打开会话用 `ctx.uiWorkspace.openSession()`；
 - 不用 DOM / CSS 注入、MutationObserver、私有页签协议，不劫持 `sidebar.workspaces`；槽位不存在时用 `ctx.slots.inject` 静默跳过，不报错；
 - 文案全走 i18n；凭据字段只显示掩码；诊断只显示「通过 / 失败 / 未验证 + 耗时 + 静态原因码」，不显示平台正文、凭据、真实 ID；
 - 设置页只放短标签 + 控件，不写大段说明文（说明放 README / DESIGN）；

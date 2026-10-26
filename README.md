@@ -35,8 +35,8 @@ dsh plugin --profile web add link:/path/to/dsh-im
 
 1. **建 Bot**：Telegram 里找 [@BotFather](https://t.me/BotFather) → 发 `/newbot` → 按提示起名字和用户名 → 拿到 **Bot Token**（形如 `123456789:AAH...`，只显示一次，注意保存）。
 2. **确认没有 webhook**：本插件用 HTTP 长轮询收消息，配了 webhook 的 bot 会收不到更新，适配器会拒绝启动。打开 `https://api.telegram.org/bot<token>/deleteWebhook`（把 `<token>` 换成你的 Bot Token）确认已删除。
-3. **添加账号**：DSH Web → 设置 → **IM 助理** → Telegram → 添加账号 → 粘贴 Bot Token → 保存。凭据只存在本机 Host（宿主凭据服务，或 0600 权限的兜底文件），浏览器不回显明文。
-4. **批准私聊**：在 Telegram 里私聊你的 bot 发一句话（或 `/id`）。私聊默认「仅已批准用户」可用，首次消息会收到「已申请访问」，在 设置 → IM 助理 → **待批准私聊** 里点「批准」。
+3. **添加账号**：DSH Web → 设置 → **IM** → Telegram → 添加账号 → 粘贴 Bot Token → 保存。凭据只存在本机 Host（宿主凭据服务，或 0600 权限的兜底文件），浏览器不回显明文。
+4. **批准私聊**：在 Telegram 里私聊你的 bot 发一句话（或 `/id`）。私聊默认「仅已批准用户」可用，首次消息会收到「已申请访问」，在 设置 → IM → **待批准私聊** 里点「批准」。
 5. **群聊**：把 bot 拉进群，`@你的bot 任务内容` 即可下任务（群聊**必须 @**，回复 bot 的消息也算）。群内任何人都能下任务，但审批/提问答复只认该任务发起者。
 
 不需要公网入口、不需要 webhook：所有渠道都走**出站长连接**。
@@ -102,7 +102,7 @@ $DSH_HOME/im/
         model: ''
 ```
 
-模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 助理 里按账号配置；Host 是唯一真相源。
+模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 里按账号配置；Host 是唯一真相源。
 
 ## Roadmap
 
