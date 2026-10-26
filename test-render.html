@@ -69,6 +69,30 @@
   .preview-label{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px}
   .errlist{font-size:11px;color:var(--dsw-alias-state-error-primary);margin-top:8px;white-space:pre-wrap}
   @media (max-width:720px){main{padding:12px}.bar{padding:10px 12px}}
+  /* 预览用近似样式：真实运行时这些控件来自 DSH primitives，bundle 不再自带按钮/开关/标签几何。 */
+  .imc-btn{appearance:none;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+    border-radius:12px;min-height:28px;padding:4px 12px;font-size:12px;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+  .imc-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+  .imc-btn:disabled{opacity:.55;cursor:default}
+  .imc-btn-primary{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-1);font-weight:600}
+  .imc-btn-ghost{background:transparent;border-color:transparent;color:var(--dsw-alias-label-secondary)}
+  .imc-switch{appearance:none;flex:none;width:34px;height:20px;border-radius:999px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2);position:relative;cursor:pointer;padding:0}
+  .imc-switch i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:999px;background:var(--dsw-alias-label-tertiary);transition:left .14s ease}
+  .imc-switch.imc-on{border-color:transparent;background:var(--dsw-alias-state-success-primary)}
+  .imc-switch.imc-on i{left:16px;background:var(--dsw-alias-bg-layer-1)}
+  .imc-switch:disabled{opacity:.55;cursor:default}
+  .imc-tag{display:inline-flex;align-items:center;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);white-space:nowrap}
+  .imc-tag-success{background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-state-success-primary)}
+  .imc-tag-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary)}
+  .imc-tag-danger{background:var(--dsw-alias-state-error-tertiary);color:var(--dsw-alias-state-error-primary)}
+  .imc-tag-neutral{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}
+  .imc-tabs{display:inline-flex;align-self:flex-start;gap:2px;padding:2px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-interactive-bg-hover)}
+  .imc-tab{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.4;padding:4px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .imc-tab.imc-tab-on{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:600}
+  .imc-input{height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+    font-family:inherit;font-size:12px;padding:0 8px;min-width:0;box-sizing:border-box}
+  .imc-select{height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+    font-family:inherit;font-size:12px;padding:0 8px;min-width:0;box-sizing:border-box}
 </style>
 </head>
 <body data-theme="light" data-lang="zh">
@@ -684,8 +708,9 @@
     var panel = el('div', 'imc-panel')
     panel.appendChild(el('div', 'imc-head', [
       el('div', 'imc-head-text', [el('div', 'imc-title', T('panel.title')), el('div', 'imc-sub', T('panel.desc'))]),
-      el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost'), btn(T('panel.openSettings'), 'primary')]),
+      el('div', 'imc-head-actions', [btn(T('action.refresh'), 'ghost')]),
     ]))
+    panel.appendChild(el('div', 'imc-hint', T('panel.settingsHint')))
     var groups = { telegram: [], feishu: [] }
     ;(window.__dshImFixture.sessions || []).forEach(function (session) {
       var platform = String(session.accountId || '').split('_')[0]
@@ -712,8 +737,6 @@
       })
       panel.appendChild(host)
     })
-    var hint = el('div', 'imc-hint', T('panel.settingsHint'))
-    panel.appendChild(hint)
     root.appendChild(panel)
   }
 

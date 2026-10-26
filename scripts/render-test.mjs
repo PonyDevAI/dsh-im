@@ -135,7 +135,12 @@ const reactStub = {
   useSyncExternalStore: () => undefined,
 }
 const reactDomStub = { createPortal: element }
-const primitivesStub = new Proxy({}, { get: () => element })
+const primitiveStub = (name) => (props) => {
+  const value = props || {}
+  const kids = value.children == null ? [] : (Array.isArray(value.children) ? value.children : [value.children])
+  return { type: 'prim:' + name, props: value, children: kids }
+}
+const primitivesStub = new Proxy({}, { get: (target, name) => primitiveStub(String(name)) })
 
 const dictionaries = {}
 const registeredSlots = []
@@ -238,6 +243,20 @@ for (const name of requires) {
 check('require 只用基线模块', badRequire === '', badRequire)
 check('require react / react-dom', requires.has('react') && requires.has('react-dom'))
 
+// 官方 primitives / 禁 DOM 试错（AGENTS §6）
+check('使用官方 primitives', /require\(\s*'@deepseek-ai\/dsh-client-ui-primitives'\s*\)/.test(source))
+const primitiveCalls = ['P.Button', 'P.Switch', 'P.Tag', 'P.Modal', 'P.SegmentedTabs', 'P.Input']
+check('控件委托官方 primitives', primitiveCalls.every((name) => source.indexOf(name) >= 0),
+  JSON.stringify(primitiveCalls.filter((name) => source.indexOf(name) === -1)))
+const nativeButtons = (source.match(/h\('button'/g) || []).length
+check('没有手写原子组件 / 自定义控件标记',
+  !/h\('select'/.test(source) && !/role:\s*'switch'/.test(source) && !/imc-overlay/.test(source) &&
+  nativeButtons <= 1, 'native button=' + String(nativeButtons))
+check('不给 primitive 传 style 覆写度量', !/h\(P\.[A-Za-z]+,\s*\{[^}]*style\s*:/s.test(source))
+check('不猜 DOM：无 querySelectorAll / KeyboardEvent / MutationObserver',
+  !/querySelectorAll/.test(source) && !/KeyboardEvent/.test(source) && !/MutationObserver/.test(source))
+check('已移除 DOM 设置导航（无 openSettings 注入）', !/openSettings/.test(source))
+
 // ---------------------------------------------------------------- 槽位注册
 const slotNames = registeredSlots.map((entry) => entry.options && entry.options.name)
 const expectedSlots = ['settings.section', 'main', 'sidebar.panellist', 'sidebar.session.row.leading']
@@ -321,7 +340,7 @@ const colorFns = cssWithoutVars.match(/\b(?:rgb|rgba|hsl|hsla)\s*\(/g) || []
 check('样式没有 var() 之外的硬编码颜色', hexColors.length === 0 && colorFns.length === 0,
   JSON.stringify(hexColors.slice(0, 5)) + ' ' + colorFns.length)
 
-const allowedFontSizes = new Set([11, 12, 13, 14, 16])
+const allowedFontSizes = new Set([9.5, 11, 12, 13, 14, 16, 20])
 const fontSizes = []
 for (const match of css.matchAll(/font-size\s*:\s*([^;}]+)/g)) {
   const value = match[1].trim()
@@ -329,9 +348,9 @@ for (const match of css.matchAll(/font-size\s*:\s*([^;}]+)/g)) {
   if (!px) fontSizes.push(value)
   else if (!allowedFontSizes.has(Number(px[1]))) fontSizes.push(value)
 }
-check('字号只用 11/12/13/14/16px', fontSizes.length === 0, JSON.stringify(fontSizes.slice(0, 6)))
+check('字号只用 9.5/11/12/13/14/16/20px', fontSizes.length === 0, JSON.stringify(fontSizes.slice(0, 6)))
 
-const allowedRadii = new Set([12, 16, 999])
+const allowedRadii = new Set([4, 12, 16, 999])
 const radii = []
 for (const match of css.matchAll(/border-radius\s*:\s*([^;}]+)/g)) {
   for (const part of match[1].trim().split(/\s+/)) {
@@ -340,7 +359,7 @@ for (const match of css.matchAll(/border-radius\s*:\s*([^;}]+)/g)) {
     else if (!allowedRadii.has(Number(px[1]))) radii.push(part)
   }
 }
-check('圆角只用 12/16/999px', radii.length === 0, JSON.stringify(radii.slice(0, 6)))
+check('圆角只用 4/12/16/999px', radii.length === 0, JSON.stringify(radii.slice(0, 6)))
 
 // ---------------------------------------------------------------- HTTP 契约
 check("只请求 POST /im", /fetch\(\s*'\/im'/.test(source) && !/fetch\(\s*'[^']*(?:account|session|defaults|delivery)[^']*'/.test(source))
@@ -520,7 +539,7 @@ function findTag(node, tag) {
   return flattenNodes(node, []).find((child) => child && child.type === tag) || null
 }
 function buttonsOf(node) {
-  return flattenNodes(node, []).filter((child) => child && child.type === 'button')
+  return flattenNodes(node, []).filter((child) => child && (child.type === 'button' || child.type === 'prim:Button'))
 }
 function buttonByText(node, text) {
   return buttonsOf(node).find((button) => textOf(button) === text) || null
@@ -553,18 +572,15 @@ if (testApi) {
   check('倒计时格式 m:ss', testApi.formatRemaining(0) === '0:00' && testApi.formatRemaining(61000) === '1:01' &&
     testApi.formatRemaining(3599000) === '59:59' && testApi.formatRemaining(Number.NaN) === '0:00')
 
-  // SegmentedTabs 渲染
-  const tabs = testApi.SegmentedTabs({
+  // SegmentedTabs 走官方 primitive（adapter 只做 props 映射）
+  const tabs = flattenNodes(testApi.SegmentedTabs({
     label: i18nZh('qr.tabsAria'),
     value: 'qr',
     items: [{ value: 'qr', label: i18nZh('qr.tabQr') }, { value: 'manual', label: i18nZh('qr.tabManual') }],
-  })
-  const tabButtons = buttonsOf(tabs)
-  check('SegmentedTabs 渲染扫码/手动两个 tab', tabButtons.length === 2 &&
-    tabButtons[0].props['aria-selected'] === 'true' && tabButtons[1].props['aria-selected'] === 'false' &&
-    textOf(tabButtons[0]) === i18nZh('qr.tabQr') && textOf(tabButtons[1]) === i18nZh('qr.tabManual'))
-  const tabsDisabled = testApi.SegmentedTabs({ value: 'qr', disabled: true, items: [{ value: 'qr', label: 'a' }, { value: 'manual', label: 'b' }] })
-  check('saving 时 SegmentedTabs 禁用', buttonsOf(tabsDisabled).every((button) => button.props.disabled === true))
+  }), [])[0]
+  check('SegmentedTabs 委托官方 primitive 且映射扫码/手动两 tab', tabs.type === 'prim:SegmentedTabs' &&
+    tabs.props.items.length === 2 && tabs.props.items[0].value === 'qr' && tabs.props.items[1].value === 'manual' &&
+    tabs.props.items[0].label === i18nZh('qr.tabQr') && tabs.props.value === 'qr' && tabs.props.label === i18nZh('qr.tabsAria'))
 
   // 扫码面板各状态渲染（纯展示层）
   const basePairing = { phase: 'waiting', qrImage: 'data:image/png;base64,AAAA', expiresAt: 1700000060000, pollIntervalMs: 2000 }

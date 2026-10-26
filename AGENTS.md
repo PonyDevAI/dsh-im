@@ -6,7 +6,7 @@
 
 DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH——在聊天里下任务、收回复、批工具、答问题；一个聊天 = 一个可回看的 DSH 会话。
 
-**能力边界**：只做出站长连接（HTTP 长轮询 / WebSocket），不需要公网 webhook、不做多租户、不做插件自更新、不做逆向个人号协议。M4 已实现 9 个平台（Telegram、飞书/Lark、钉钉、企业微信、微信 iLink、QQ、Discord、Slack）+ 扫码绑定（5 平台）；文字/图片/文件双向、按钮回调、会话命令、限流——渠道覆盖与 im-connect 对齐。IM 只是入口，工具审批 / 权限预设 / 沙箱仍由 DSH 宿主决定，IM 不能绕过。
+**能力边界**：只做出站长连接（HTTP 长轮询 / WebSocket），不需要公网 webhook、不做多租户、不做插件自更新、不做逆向个人号协议。0.6（M5）已实现 9 个平台（Telegram、飞书/Lark、钉钉、企业微信、微信 iLink、QQ、Discord、Slack）+ 扫码绑定（5 平台）+ 文字/图片/文件双向、按钮回调、会话命令、限流、飞书/Slack 渲染增强——渠道覆盖与 im-connect 对齐。IM 只是入口，工具审批 / 权限预设 / 沙箱仍由 DSH 宿主决定，IM 不能绕过。
 
 关键标识（改动前先确认一致）：包名 `@ponydev/dsh-im`，插件 id `im`，路由前缀 `/im`，状态目录 `$DSH_HOME/im`，i18n NS `dsh-im`，engines.dsh `>=0.2.1-rc.2 <0.3.0`。
 
@@ -14,18 +14,21 @@ DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH——在�
 
 ```
 lib/index.js       Host 入口：/im 路由、connection.admit 认证围栏、启动链、日志、状态目录
-lib/api.js         管理面端点（state / account.* / session.* / delivery.retry）
+lib/api.js         管理面端点（state / account.* / session.* / delivery.retry / qr.*）
 lib/accounts.js    账号 / 白名单 / 待批准 + accounts.json 原子读写
 lib/credentials.js 凭据桥（ctx.credentials 优先；无则 0600 secrets.json 兜底）
 lib/store.js       原子 JSON 状态（0600、tmp+fsync+rename、损坏先备份）
 lib/log.js         轮转日志 + redact() 脱敏
-lib/engine/        准入、命令、队列、会话映射、审批、提问、媒体注入、文件回传、按钮令牌、限流、三态投递与 journal；qr/ 扫码绑定（Hub + connectors）
+lib/manager.js     账号生命周期（启停 / 重连 / 诊断 / 启动链）
+lib/engine/        准入、命令、队列、会话映射、审批、提问、媒体与文件、按钮令牌、限流、三态投递与 journal
+lib/engine/qr/     PairingHub + 飞书/钉钉/企微/微信 connector + 本地二维码渲染
 lib/channels/      contract.js 渠道契约；registry.js 平台元数据；telegram / feishu / dingtalk / wecom / weixin / qq / discord / slack 适配器
 lib/client.js      手写 ModuleLoader bundle：设置页 + IM 频道面板 + 会话行标识 + i18n
 cordis.patch.yml   bundle patch（插入 id: im + 默认配置）
-scripts/           门禁与离线测试（check-i18n / check-privacy / check-shots / release-notes / smoke）
+locale/            zh / en 元数据（title / description）
 test-render.html   离线 UI 渲染页（假数据，浏览器直接打开，0 控制台错误）
-docs/              DESIGN.md、api-contract.md、screenshots/MANIFEST.md
+scripts/           门禁与离线测试（check-i18n / check-privacy / check-shots / check-ui / release-notes / smoke / test-*.mjs / render-test）
+docs/              DESIGN.md、api-contract.md、qr-onboarding.md、9 个渠道文档、architecture-surfaces.md、research/、screenshots/MANIFEST.md
 ```
 
 **约束**：Host 与 Client 不能互相 import；Client 不读文件 / 环境变量；跨端数据只走 `/im` 的 JSON 协议（见 `docs/api-contract.md`）。核心零运行时依赖；平台 SDK 只允许在 `channels/<platform>.js` 内懒加载。
@@ -40,13 +43,15 @@ docs/              DESIGN.md、api-contract.md、screenshots/MANIFEST.md
 ## 3. 提交前必须通过
 
 ```bash
-npm run check                          # 语法 + i18n 键一致 + 隐私门禁 + 截图来源门禁
-npm run smoke                          # 离线引擎冒烟（fake channel，不触网）
-npm test                               # Telegram / 飞书 / 命令 三组离线单测
-npm pack --dry-run                     # 发布内容检查
+npm run check              # 语法 + i18n + 隐私 + 截图来源 + UI 门禁（check-ui）
+npm run smoke              # 离线引擎冒烟（fake channel，不触网，37 项断言）
+npm test                   # 全部 test-*.mjs 离线单测（10 组 / 257 项：9 渠道 + 命令 + 扫码）
+npm run check-i18n         # 单独跑 i18n（zh/en 键完全一致）
+node scripts/check-ui.mjs  # 单独跑 UI 门禁（lib/client.js 的 token / 字号 / 圆角 / 槽位）
+npm pack --dry-run         # 发布内容检查
 ```
 
-其中 `npm run check` 含两道隐私门禁：`scripts/check-privacy.mjs`（本机绝对路径 / 私有主机名 / 真实凭据）与 `scripts/check-shots.mjs`（docs 下每张截图必须在 `docs/screenshots/MANIFEST.md` 登记，且来源为 `scripts/*.mjs`）。CI 重复执行以上检查；失败不合并。
+其中 `npm run check` 含三道仓库门禁：`scripts/check-privacy.mjs`（本机绝对路径 / 私有主机名 / 真实凭据 / 私钥）、`scripts/check-shots.mjs`（docs 下每张截图必须在 `docs/screenshots/MANIFEST.md` 登记且来源为 `scripts/*.mjs`）、`scripts/check-ui.mjs`（client.js 的 require 白名单 / 无 console / token 颜色 / 字号圆角白名单 / 四槽位 + locale）。CI 重复执行以上检查；失败不合并。
 
 ## 4. 代码规范
 
@@ -79,6 +84,9 @@ npm pack --dry-run                     # 发布内容检查
 - 不用 DOM / CSS 注入、MutationObserver、私有页签协议，不劫持 `sidebar.workspaces`；槽位不存在时用 `ctx.slots.inject` 静默跳过，不报错；
 - 文案全走 i18n；凭据字段只显示掩码；诊断只显示「通过 / 失败 / 未验证 + 耗时 + 静态原因码」，不显示平台正文、凭据、真实 ID；
 - 设置页只放短标签 + 控件，不写大段说明文（说明放 README / DESIGN）；
+- **UI 数值白名单**（`scripts/check-ui.mjs` 强制）：字号只允许 `9.5 / 11 / 12 / 13 / 14 / 16 / 20`（px）；圆角只允许 `4 / 12 / 16 / 999`（px）以及 `50%`；新增值先改本规范与脚本，再使用；
+- **客户端 bundle 约束**（`scripts/check-ui.mjs` 强制）：只允许 `require('react')` / `require('react-dom')` / `require('@deepseek-ai/dsh-client-ui-primitives')`；禁止 `console.*`；颜色只能出现在 `var(--dsw-*, fallback)` 或 `var(--ds-*, fallback)` 里；
+- 四个槽位必须注册（`settings.section` / `main` / `sidebar.panellist` / `sidebar.session.row.leading`），且必须 `ctx.locale.register(NS, { zh, en })`（NS = `dsh-im`）；
 - 离线自测用 `test-render.html`（假数据，浅/深色 × 中/英），**不要重启 dsh 做 UI 自测**；截图必须由离线 harness 用假数据生成并在 `docs/screenshots/MANIFEST.md` 登记，禁止真机 / 真实账户截图。
 
 ## 7. 版本与发布

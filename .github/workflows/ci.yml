@@ -18,14 +18,14 @@ jobs:
         with:
           node-version: '24'
 
-      # npm run check = node --check（lib/**）+ i18n 键一致性 + privacy 门禁 + 截图来源门禁
-      - name: Gates (syntax + i18n + privacy + screenshots)
+      # npm run check = node --check（lib/**）+ i18n 键一致性 + privacy 门禁 + 截图来源门禁 + check-ui
+      - name: Gates (syntax + i18n + privacy + screenshots + ui)
         run: npm run check
 
       - name: Offline smoke (no network)
         run: npm run smoke
 
-      - name: Unit tests (telegram + feishu + commands)
+      - name: Unit tests (all test-*.mjs, 257)
         run: npm test
 
       - name: Package contents

@@ -27,14 +27,14 @@ jobs:
             exit 1
           fi
 
-      # 发布前跑与 CI 相同的门禁：语法 + i18n + privacy + 截图来源 + 离线 smoke + Telegram 单测
-      - name: Gates (syntax + i18n + privacy + screenshots)
+      # 发布前跑与 CI 相同的门禁：语法 + i18n + privacy + 截图来源 + UI + 离线 smoke + 全部单测
+      - name: Gates (syntax + i18n + privacy + screenshots + ui)
         run: npm run check
 
       - name: Offline smoke (no network)
         run: npm run smoke
 
-      - name: Unit tests (telegram + feishu + commands)
+      - name: Unit tests (all test-*.mjs, 257)
         run: npm test
 
       # Trusted Publishing（OIDC）：无需 NPM_TOKEN，凭 GitHub Actions 工作流身份直接发布。

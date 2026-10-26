@@ -2,6 +2,26 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.6.1 — 2026-10-26
+
+UI / 插件规范审计与整改（无功能变化）。
+
+### 变更
+
+- **接入 DSH 官方 primitives**：`lib/client.js` 改为 `require('@deepseek-ai/dsh-client-ui-primitives')`，手写的 Btn / Switch / Tag / Input / Modal / SegmentedTabs 全部改为薄适配层委托官方组件；删除对应自定义控件几何样式（CSS 14545B → 9030B），度量按规范（卡片 13px 15px、组件 12px、列表行 44px、字号 11–16、圆角 12/16/999）。
+- **移除 DOM 试错导航**：删除按文案 `querySelectorAll` 找设置入口、伪造 `KeyboardEvent` 快捷键、20×100ms 轮询点击的整段实现；主栏改为静态 i18n 提示「设置 → IM」。`client.js` 已无 `querySelectorAll` / `new KeyboardEvent` / `MutationObserver`。
+- **i18n**：移除弃用的 `panel.openSettings`（125 键，zh/en 一致）。
+- **新增仓库门禁 `scripts/check-ui.mjs`**：require 白名单（react / react-dom / primitives）、禁 `console.*`、颜色只允许 token+fallback、字号白名单、圆角白名单、四槽位注册、locale.register NS；已接入 `npm run check` 与 CI。
+- **文档/元数据对齐其他插件**：README / AGENTS / CONTRIBUTING / RELEASE 更新到 0.6 现状（9 渠道、扫码、257 单测、check-ui、文档索引与结构树）；`package.json` 的 `dsh.client.inject` 补 `dsh-client-ui-workspace`；`.gitignore` 补 `*.log` / `npm-debug.log*`。
+
+### 测试
+
+- `render-test.mjs` 92 → **97 项断言**（primitives 委托、无手写控件标记、无 style 覆写度量、无 DOM 试错）；`npm run check`（含 check-ui）/ smoke 37 / `npm test` 257 全绿。
+
+### 已知限制
+
+- 会话列表行仍用原生 `<button>`（DSH 无 ListRow primitive）；未采用 `P.SettingsForm` 表单族；未在真实宿主做视觉回归（离线 render harness 验证）。
+
 ## 0.6.0 — 2026-10-26
 
 M5：**渲染增强**（不做真机联调，全部离线验证）。
@@ -15,6 +35,7 @@ M5：**渲染增强**（不做真机联调，全部离线验证）。
 ### 变更
 
 - 版本升到 `0.6.0`；自更新与「9 套独立卡片皮肤」明确不做（官方插件页接管升级；各平台保留原生富文本/按钮能力，不做逐平台皮肤）。
+- 仓库门禁新增 `scripts/check-ui.mjs` 并接入 `npm run check`：`lib/client.js` 只允许 require `react` / `react-dom` / `@deepseek-ai/dsh-client-ui-primitives`，禁止 `console.*`，裸色值必须包在 `var(--dsw-*, fallback)` / `var(--ds-*, fallback)` 里，字号只允许 9.5/11/12/13/14/16/20、圆角只允许 4/12/16/999（含 50%），四个槽位与 locale 注册必须存在。
 
 ### 测试
 

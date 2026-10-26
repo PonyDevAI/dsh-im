@@ -1,4 +1,4 @@
-# dsh-im · Host ⇄ Client API 契约（M0）
+# dsh-im · Host ⇄ Client API 契约
 
 > Host 在 `lib/api.js` 实现，Client 在 `lib/client.js` 调用。两者只能通过本文件定义的 HTTP 契约交互，不互相 import。
 > 所有请求：`POST /im`，`content-type: application/json`；写操作额外带 `x-dsh-im-client: 1`。

@@ -1,6 +1,6 @@
 {
   "name": "@ponydev/dsh-im",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH，在聊天里下任务、收回复、批工具、答问题",
   "keywords": [
     "dsh",
@@ -45,7 +45,7 @@
     "node": ">=22.5"
   },
   "scripts": {
-    "check": "for f in lib/*.js lib/engine/*.js lib/engine/qr/*.js lib/engine/qr/connectors/*.js lib/channels/*.js; do node --check \"$f\" || exit 1; done && node scripts/check-i18n.mjs && node scripts/check-privacy.mjs && node scripts/check-shots.mjs",
+    "check": "for f in lib/*.js lib/engine/*.js lib/engine/qr/*.js lib/engine/qr/connectors/*.js lib/channels/*.js; do node --check \"$f\" || exit 1; done && node scripts/check-i18n.mjs && node scripts/check-privacy.mjs && node scripts/check-shots.mjs && node scripts/check-ui.mjs",
     "smoke": "node scripts/smoke.mjs",
     "check-i18n": "node scripts/check-i18n.mjs",
     "release-notes": "node scripts/release-notes.mjs",
@@ -53,7 +53,8 @@
     "test-telegram": "node --test scripts/test-telegram.mjs",
     "test-feishu": "node --test scripts/test-feishu.mjs",
     "test-commands": "node --test scripts/test-commands.mjs",
-    "test": "node --test scripts/test-*.mjs"
+    "test": "node --test scripts/test-*.mjs",
+    "check-ui": "node scripts/check-ui.mjs"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -67,7 +68,8 @@
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ],
       "external": [
         "@deepseek-ai/dsh-client-ui-primitives"

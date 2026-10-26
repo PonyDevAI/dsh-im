@@ -7,7 +7,7 @@
 
 一个聊天 = 一个可回看的 DSH 会话。手机上发一句需求，本机 agent 开始执行；要批工具、要选方案、要停任务，都在聊天里回一句即可；回到电脑打开 DSH Web，同一场会话还在。
 
-**M4 已支持 9 个平台**：Telegram、飞书、Lark、钉钉、企业微信、微信 iLink、QQ、Discord、Slack——文字 / 图片 / 文件双向、按钮审批与提问、会话 / 工作区 / 模型命令、文件回传与 `/export`、限流保护，以及**扫码绑定**（飞书 / Lark / 钉钉 / 企业微信 / 微信）。渠道覆盖与 `@michengai/dsh-im-connect` 对齐。
+**0.6 已实现 9 个平台**：Telegram、飞书、Lark、钉钉、企业微信、微信 iLink、QQ、Discord、Slack——文字 / 图片 / 文件双向、按钮审批与提问、会话 / 工作区 / 模型命令、文件回传与 `/export`、限流保护、**扫码绑定**（飞书 / Lark / 钉钉 / 企业微信 / 微信），以及 0.6 的渲染增强（飞书长回复 / 表格 / 代码卡片化、Slack Block Kit 分块）。渠道覆盖与 `@michengai/dsh-im-connect` 对齐。
 
 ## 安装
 
@@ -17,13 +17,13 @@
 - Node.js `>=22.5`（宿主自带，一般无需单独安装）
 
 ```bash
-# CLI
+                                              # CLI
 dsh plugin --profile web add @ponydev/dsh-im
 
-# 或在 DSH Web「插件」页搜索 @ponydev/dsh-im 安装
+                                              # 或在 DSH Web「插件」页搜索 @ponydev/dsh-im 安装
 ```
 
-安装后重启 DSH Web 宿主并刷新页面。本地开发用 `link:` 安装：
+安装后重启 DSH Web 宿主并刷新页面（macOS 示例：`launchctl kickstart -k gui/$(id -u)/local.deepseek-harness.web`）。本地开发用 `link:` 安装：
 
 ```bash
 dsh plugin --profile web add link:/path/to/dsh-im
@@ -73,8 +73,8 @@ dsh plugin --profile web add link:/path/to/dsh-im
 | 类型 | 入站 | 出站 |
 |---|---|---|
 | 文字 / Markdown | ✅（长文按平台上限分片，围栏/表格保结构） | ✅ |
-| 图片 | ✅ 全部 7 个平台（≤10 MB，最多 4 张，与 Chat 同一图片准入） | — |
-| 文件 | ✅ 全部 7 个平台（≤4 个、累计 ≤20 MiB，经 `ctx.fileUploads` 提交；微信仅私聊） | ✅ 本回合写入或明确 present 的文件（≤32 MiB/个，走 `workspaceFiles` 校验） |
+| 图片 | ✅ 全部 9 个平台（≤10 MB，最多 4 张，与 Chat 同一图片准入；微信仅私聊） | — |
+| 文件 | ✅ 全部 9 个平台（≤4 个、累计 ≤20 MiB，经 `ctx.fileUploads` 提交；微信仅私聊，QQ / Discord / Slack 单文件 ≤20 MB） | ✅ 本回合写入或明确 present 的文件（≤32 MiB/个，走 `workspaceFiles` 校验） |
 | 会话 ZIP | — | ✅ `/export`（≤32 MiB） |
 
 文件回传规则：只发**本回合内成功写入**或助手明确 `present` 的文件，不从回复正文猜路径；单个文件失败只提示该文件，不阻断正文。
@@ -87,7 +87,7 @@ dsh plugin --profile web add link:/path/to/dsh-im
 
 ## 命令
 
-M1（0.2）内置命令（有按钮能力的渠道会同时给出按钮，否则降级文字序号）：
+当前版本（0.6）内置命令（有按钮能力的渠道会同时给出按钮，否则降级文字序号）：
 
 | 命令 | 作用 |
 |---|---|
@@ -169,10 +169,10 @@ $DSH_HOME/im/
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0（0.1.0） | Telegram 闭环：长轮询、私聊准入、群聊 @、审批/提问、合并窗口、三态投递、设置页与 IM 频道面板 | ✅ |
-| M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 本版 |
-| M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 本版 |
-| M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 本版 |
-| M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ |
+| M1（0.2.0） | 飞书 / Lark（WebSocket 长连接、@ 判定、图片输入）、Telegram 图片输入、按钮回调（审批/提问/菜单）、`/sessions /session /workspaces /workspace /models /model /reasoning /menu` | ✅ 已发布 |
+| M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 已发布 |
+| M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 已发布 |
+| M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ 已发布 |
 | M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ 本版 |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
@@ -180,31 +180,64 @@ $DSH_HOME/im/
 ## 开发与门禁
 
 ```bash
-npm run check                            # 语法 + i18n 键一致 + 隐私门禁 + 截图来源门禁
-npm run smoke                            # 离线引擎冒烟（fake channel，不触网）
-npm test                                 # Telegram / 飞书 / 命令 三组离线单测
-npm run check-i18n                       # 单独跑 i18n（zh/en 键完全一致）
-npm run release-notes -- /tmp/notes.md   # 从 CHANGELOG 抽当前版本作为 Release 正文
+npm run check                           # 语法 + i18n + 隐私 + 截图来源 + UI 门禁（check-ui）
+npm run smoke                           # 离线引擎冒烟（fake channel，不触网，37 项断言）
+npm test                                # 全部 test-*.mjs 离线单测（10 组 / 257 项：9 渠道 + 命令 + 扫码）
+npm run check-i18n                      # 单独跑 i18n（zh/en 键完全一致）
+node scripts/check-ui.mjs               # 单独跑 UI 门禁（lib/client.js 的 token / 字号 / 圆角 / 槽位）
+npm run release-notes -- /tmp/notes.md  # 从 CHANGELOG 抽当前版本作为 Release 正文
+npm pack --dry-run                      # 发布内容检查
 ```
 
-`npm run check` 内含两道隐私门禁：`scripts/check-privacy.mjs`（本机绝对路径 / 私有主机名 / 真实凭据）与 `scripts/check-shots.mjs`（docs 下每张截图必须在 `docs/screenshots/MANIFEST.md` 登记，且来源为 `scripts/*.mjs`）。CI 重复执行以上检查；失败不合并。
+`npm run check` 内含三道仓库门禁：
 
-架构与取舍见 [docs/DESIGN.md](docs/DESIGN.md)，Host ⇄ Client 协议见 [docs/api-contract.md](docs/api-contract.md)，项目规范见 [AGENTS.md](AGENTS.md)，发布流程见 [RELEASE.md](RELEASE.md)。
+- `scripts/check-privacy.mjs`：本机绝对路径 / 私有主机名 / 真实凭据 / 私钥；
+- `scripts/check-shots.mjs`：docs 下每张截图必须在 `docs/screenshots/MANIFEST.md` 登记，且来源为 `scripts/*.mjs`；
+- `scripts/check-ui.mjs`：`lib/client.js` 只允许 require `react` / `react-dom` / `@deepseek-ai/dsh-client-ui-primitives`，禁止 `console.*`，颜色只能用 `var(--dsw-*, fallback)` / `var(--ds-*, fallback)`，字号只允许 9.5/11/12/13/14/16/20，圆角只允许 4/12/16/999（另允许 50%），四个槽位与 locale 注册必须存在。
+
+CI 重复执行以上检查；失败不合并。架构与取舍见 [docs/DESIGN.md](docs/DESIGN.md)，Host ⇄ Client 协议见 [docs/api-contract.md](docs/api-contract.md)，项目规范见 [AGENTS.md](AGENTS.md)，发布流程见 [RELEASE.md](RELEASE.md)。
+
+## 已知限制
+
+- **未做真机 / 真实开放平台联调**：全部为假 fetch / 假 SDK / 假 WebSocket 的离线验证（`npm test` + `npm run smoke`）。
+- 飞书只有「单条 >5 行表格 / >20000 字符」才拆多卡；Slack 单条 fallback 文本超 3000 会截断（blocks 完整），>50 block 的多条发送不是原子操作。
+- 微信 iLink 仅私聊、仅扫码、建议专用小号（设置页有风险提示）；QQ 无按钮 / typing / reaction / 扫码。
+- Discord 需开 Message Content Intent；Slack 需配置 scopes 与事件订阅。
+- 不做流式编辑 / AI Card 流式 / 9 平台独立皮肤；不做多租户与公网入口。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/DESIGN.md](docs/DESIGN.md) | 定位、架构、引擎语义、里程碑与取舍（含 im-connect 对比） |
+| [docs/api-contract.md](docs/api-contract.md) | Host ⇄ Client `/im` JSON 契约（字段以它为准） |
+| [docs/qr-onboarding.md](docs/qr-onboarding.md) | 扫码接入契约：PairingHub + 五个平台 connector + 本地二维码 |
+| [docs/telegram.md](docs/telegram.md) · [feishu](docs/feishu.md)（含 Lark） | 渠道接入步骤、能力边界、已知坑 |
+| [docs/dingtalk.md](docs/dingtalk.md) · [wecom](docs/wecom.md) · [weixin](docs/weixin.md) | 国内渠道 |
+| [docs/qq.md](docs/qq.md) · [discord](docs/discord.md) · [slack](docs/slack.md) | 其余渠道 |
+| [docs/architecture-surfaces.md](docs/architecture-surfaces.md) | 宿主槽位 / 服务 / 事件速查（事实附录） |
+| [docs/research/](docs/research/) | im-connect 只读逆向笔记：channels / core-engine / ui-host-api |
+| [docs/screenshots/MANIFEST.md](docs/screenshots/MANIFEST.md) | 截图来源登记（当前无截图） |
 
 ## 结构
 
 ```
-lib/index.js       Host 入口：/im 路由、connection.admit 认证围栏、启动链、日志
-lib/api.js         管理面端点（state / account.* / session.* / delivery.retry）
+lib/index.js       Host 入口：/im 路由、connection.admit 认证围栏、启动链、日志、状态目录
+lib/api.js         管理面端点（state / account.* / session.* / delivery.retry / qr.*）
 lib/accounts.js    账号 / 白名单 / 待批准 + accounts.json 原子读写
 lib/credentials.js 凭据桥（ctx.credentials 优先，0600 secrets.json 兜底）
-lib/store.js       原子 JSON 状态（0600，tmp + fsync + rename）
-lib/engine/        准入、命令、队列、会话映射、审批、提问、投递 journal
-lib/channels/      渠道契约（contract.js）、平台元数据（registry.js）、telegram.js
+lib/store.js       原子 JSON 状态（0600，tmp + fsync + rename，损坏先备份）
+lib/log.js         轮转日志 + redact() 脱敏
+lib/manager.js     账号生命周期（启停 / 重连 / 诊断 / 启动链）
+lib/engine/        准入、命令、队列、会话映射、审批、提问、媒体与文件、按钮令牌、限流、三态投递 journal
+lib/engine/qr/     PairingHub + 飞书/钉钉/企微/微信 connector + 本地二维码渲染
+lib/channels/      contract.js 渠道契约、registry.js 平台元数据、9 个平台适配器
 lib/client.js      手写 ModuleLoader bundle：设置页 + IM 频道面板 + 会话行标识 + i18n
 cordis.patch.yml   bundle patch（插入 id: im + 默认配置）
-scripts/           门禁与离线测试（check-i18n / check-privacy / check-shots / release-notes / smoke）
-docs/              设计、协议、截图登记
+locale/            zh / en 元数据（title / description）
+test-render.html   离线 UI 渲染页（假数据，浅/深色 × 中/英，0 控制台错误）
+scripts/           门禁与离线测试（check-i18n / check-privacy / check-shots / check-ui / release-notes / smoke / test-*.mjs / render-test）
+docs/              DESIGN、api-contract、qr-onboarding、9 渠道文档、architecture-surfaces、research/、screenshots/
 ```
 
 ## License
