@@ -1,10 +1,10 @@
-# 钉钉渠道（M3）
+# 钉钉渠道（M3 + M4 出站文件）
 
 > 适配器实现：[`lib/channels/dingtalk.js`](../lib/channels/dingtalk.js) · 离线测试：[`scripts/test-dingtalk.mjs`](../scripts/test-dingtalk.mjs) · 平台元数据：[`lib/channels/registry.js`](../lib/channels/registry.js)
 
 钉钉渠道走 **Stream 模式**（出站长连接，不需要公网 webhook）：用 `dingtalk-stream` 的 `DWClient` 连钉钉网关，注册机器人消息回调 `TOPIC_ROBOT` 与卡片回调 `TOPIC_CARD`。回复优先用入站事件里的 `sessionWebhook`，没有可用 webhook 时走主动发送 API 兜底。SDK 懒加载、可选依赖（约 68 KB，另依赖 `ws` / `axios`）。
 
-## 能力范围（M3）
+## 能力范围（M3 + M4）
 
 | 项 | 行为 |
 |---|---|
@@ -13,12 +13,13 @@
 | 入站 | `text`、`richText`（逐行拼接文本 + 图片）、`picture`（下载并校验）、`file`（下载，kind=file） |
 | 群聊 | 钉钉只把 @ 机器人的群消息推给机器人，因此收到即 `addressed=true`（私聊同理） |
 | 图片 | `robot/messageFiles/download` 换临时 URL → 下载 → `normalizeImageMedia()`（PNG/JPEG/GIF/WebP、≤10 MB、单条最多 4 张） |
-| 文件 | 同一接口下载，≤20 MB；`media=[{kind:'file', data, name}]`，文件名只留 basename |
+| 文件入站 | 同一接口下载，≤20 MB；`media=[{kind:'file', data, name}]`，文件名只留 basename |
+| 文件出站 ✅ | `sendFile`：data → 临时文件（0600）→ `oapi.dingtalk.com/media/upload?type=file`（multipart）换 `media_id` → 主动发送 `msgKey=sampleFile`；≤20 MB |
 | 回复 | 有 `sessionWebhook`：先发 markdown，被明确拒收降级纯文本；无 webhook：主动发送 API（私聊 `oToMessages/batchSend` / 群聊 `groupMessages/send`），同样 markdown → text 降级 |
 | 按钮 | `sendChoices` 投放互动卡片（请求型按钮，`id=token`），点击经 `TOPIC_CARD` 归一化成 `actionToken` |
 | 状态表情 | `addStatusReaction` 调 `robot/emotion/reply`（处理中/完成/失败），失败只记日志 |
 | 诊断 | `probe()` 只读：`credentials`（换 access_token）/ `bot`（应用身份）/ `stream`（本地连接状态），不建连接、不发消息 |
-| 不做 | 出站文件（`sendFile`）、AI Card 流式回复、typing、语音转写 |
+| 不做 | AI Card 流式回复、typing、语音转写、独立文件上传进度 |
 
 ## 钉钉开放平台接入步骤
 
@@ -28,6 +29,7 @@
    - `机器人发送消息`（`Robot.Message.Write`）
    - `机器人接收消息` / 消息读取（Stream 订阅机器人消息回调）
    - `机器人下载消息文件`（图片 / 文件下载走 `robot/messageFiles/download`）
+   - `机器人上传媒体文件`（出站文件走 `oapi.dingtalk.com/media/upload`，需要媒体上传权限；旧版 openapi 与新版 OpenAPI 权限包可能分开申请）
    - 状态表情（`robot/emotion/reply`）与互动卡片（`card/instances`、`card/instances/deliver`）按需开通；卡片回调还需要「互动卡片」权限与 Stream 回调。
 4. **切换 Stream 模式**：应用 → 事件与回调 → 回调配置选 **Stream 模式**（不是 HTTP 推送）。本插件不做公网 webhook。
 5. **发布 / 可见范围**：发布应用版本；把机器人可见范围设到需要的成员 / 群。私聊需要用户先给机器人发消息（主动发送 API 才拿得到目标），群里需要先把机器人拉进群。
@@ -86,6 +88,10 @@
 
 `sendChoices(chatId, text, buttons)`：投放互动卡片（模板 `382e4302-551d-4880-bf29-a30acfab2e71.schema`，`outTrackId=dsh_<uuid>`，卡片的 `msgButtons[].id = token`、`request: true`），再用 `card/instances/deliver` 投到私聊（`dtv1.card//IM_ROBOT.<userId>`）或群（`dtv1.card//IM_GROUP.<conversationId>`）。卡片被**明确拒收**时降级为纯文本（正文 + `1. label` 编号 + 「回复序号选择。」）；**限流 / 网络失败**不降级（可能已投放，重复发会出现双份）。点按钮后 `TOPIC_CARD` 回调信封里的 `outTrackId` + `cardPrivateData` 令牌要匹配已登记卡片且未过期，命中后归一化成 `{ text:'', actionToken, chatId, userId, messageId:'card:<回调id>', kind, addressed:true }`；伪造 / 过期令牌只记日志、不派发。
 
+`sendFile(chatId, { name, data }, signal?)`：先把 `data` 写成临时文件（`os.tmpdir()` 下 `dsh-dingtalk-upload-*` 目录里固定名 `upload.bin`，0600），用 `openAsBlob` 以流方式 `POST https://oapi.dingtalk.com/media/upload?access_token=<token>&type=file`（multipart 字段 `media`）换 `media_id`，再走主动发送 API 发 `msgKey=sampleFile`（`msgParam={ mediaId, fileName, fileType }`，私聊 `userIds` / 群聊 `openConversationId`）。无论成功失败，临时目录都在 `finally` 里删除。文件名只保留 basename 并截断到 120 字符，落盘文件名固定（用户文件名只用于上传/展示）。≤20 MB，超限 / 空文件 / 空 chatId / 没有会话目标都在本地直接拒绝（普通 `Error`，不发请求）。错误分类同 `send`：上传或发送任一步的 400/403/429/业务码 → `DeliveryRejected`（429 带 `retryAfterMs`）；5xx / 网络错误 → 普通 `Error`（送达未知）。`signal` 取消只放弃等待，不取消底层 HTTP。
+
+> `sessionWebhook` 只支持 text / markdown / link / actionCard / feedCard，**没有文件能力**，所以出站文件固定走主动发送 API；会话目标仍来自该聊天的入站消息（私聊 userId / 群聊 openConversationId）。没有目标时返回明确错误，提示先在钉钉里给机器人发一条消息。
+
 `addStatusReaction(msg, state)`：`POST /v1.0/robot/emotion/reply`，用 `context.conversationId` + `messageId` 给原消息加文字表情（`processing`→处理中、`success`→完成、`error`→失败），失败只记日志、不影响正文。
 
 ## 诊断（`probe(signal)`）
@@ -106,10 +112,11 @@
 - 下载地址安全校验：只接受公网 HTTPS、禁止 userinfo / 非 443 端口 / IP 字面量 / 内网后缀；HTTP 重定向一律拒绝，避免把凭据带到别的域名。
 - 文件名只保留 basename 并去掉控制字符（防路径穿越）；图片 MIME 按字节魔数推断，不信任文件名 / Content-Type。
 
-## 已知限制（M3）
+## 已知限制（M3 + M4）
 
 - **未真机联调**：只做了离线单测（假 `DWClient` + 假 fetch），真实钉钉 Stream / 卡片投放 / 图片下载均未实测。
-- 出站文件（`sendFile`）未实现：引擎会按能力探测自动降级为「文件回传暂不支持」提示。
+- 出站文件 ≤20 MB（本地阈值；钉钉 `media/upload` 平台上限依应用权限与媒体类型而定），超限由 engine 转成用户提示。
+- 出站文件固定走主动发送 API（`sessionWebhook` 无文件能力），因此需要已有会话目标；文件大小 / 上传进度不可见（没有流式进度回调）。
 - 卡片按钮依赖钉钉「互动卡片」模板权限与 Stream 回调；按钮模板是官方请求型按钮模板，未做 AI Card / 流式卡片（`card/instances` 的 500ms 合帧、`card/streaming` 更新）。
 - 主动发送兜底依赖「用户先给机器人发过消息」拿到 userId / openConversationId；没有目标时只能报错。
 - 群聊 `addressed` 依赖平台只推送 @ 机器人的消息，适配器不再二次校验 `isInAtList`。
@@ -123,4 +130,4 @@
 node --test scripts/test-dingtalk.mjs
 ```
 
-全部用注入的假 `DWClient` + 假 fetch，**不触网、不读真实凭据**。覆盖：契约字段、start/stop 幂等与重启、连接失败 / 未真正连上 / token 失败、入站 text / richText / picture / file 归一化与 ACK、图片 / 文件下载与 10 MB / 20 MB / 4 张上限、坏图提示、webhook markdown→text 降级、无 webhook 主动发送与 sampleMarkdown→sampleText 降级、429/403/5xx/网络错误分类、互动卡片 payload 与回调归一化（伪造令牌忽略）、卡片拒收降级 / 限流不降级、状态表情、probe 只读、clientSecret / token / sessionWebhook 脱敏、缺 SDK 错误。
+全部用注入的假 `DWClient` + 假 fetch，**不触网、不读真实凭据**。覆盖：契约字段、start/stop 幂等与重启、连接失败 / 未真正连上 / token 失败、入站 text / richText / picture / file 归一化与 ACK、图片 / 文件下载与 10 MB / 20 MB / 4 张上限、坏图提示、webhook markdown→text 降级、无 webhook 主动发送与 sampleMarkdown→sampleText 降级、429/403/5xx/网络错误分类、互动卡片 payload 与回调归一化（伪造令牌忽略）、卡片拒收降级 / 限流不降级、状态表情、probe 只读、clientSecret / token / sessionWebhook 脱敏、sendFile 成功（上传 multipart + sampleFile payload、私聊/群聊路径）、20 MB / 空文件 / 无目标本地拒绝、上传/发送 400/403/429/5xx/网络错误分类与临时文件清理、signal 取消、缺 SDK 错误。

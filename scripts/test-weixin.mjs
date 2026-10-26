@@ -4,7 +4,8 @@
 // 媒体用本文件内生成的 AES-128-ECB 密文，覆盖「解密 → 魔数校验 → 归一化」整条链路。
 // 运行：node --test scripts/test-weixin.mjs
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -118,7 +119,7 @@ function createFetchRouter (routes) {
     const target = String(url)
     const parsed = new URL(target)
     const route = parsed.hostname === CDN_HOST
-      ? 'cdn'
+      ? (parsed.pathname.endsWith('/upload') ? 'cdn-upload' : 'cdn')
       : parsed.pathname.replace('/ilink/bot/', '')
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
     const record = { route, url: target, body, init, headers: init.headers || {} }
@@ -204,6 +205,8 @@ function baseRoutes (updates, overrides = {}) {
     sendmessage: async () => jsonResponse({ ret: 0, errcode: 0 }),
     getconfig: async () => jsonResponse({ ret: 0, errcode: 0, typing_ticket: 'EXAMPLE_TYPING_TICKET' }),
     sendtyping: async () => jsonResponse({ ret: 0, errcode: 0 }),
+    getuploadurl: async () => jsonResponse({ ret: 0, errcode: 0, upload_param: 'EXAMPLE_UPLOAD_PARAM' }),
+    'cdn-upload': async () => jsonResponse({ ret: 0, errcode: 0 }, 200, { 'x-encrypted-param': 'EXAMPLE_DOWNLOAD_PARAM' }),
     cdn: async () => bytesResponse(encrypt(pngBytes())),
     ...overrides,
   }
@@ -258,8 +261,8 @@ test('契约：字段齐全、初始未启动；缺 botToken 创建即失败', (
     assert.equal(adapter.canDeliverDeferred(), false)
     assert.equal(typeof adapter.probe, 'function')
     assert.equal(typeof adapter.sendAction, 'function')
-    // 未实现的出站能力：契约允许缺省（engine 自动降级）
-    assert.equal(adapter.sendFile, undefined)
+    // M4：出站文件已实现；未实现的仍是按钮 / 状态表情（契约允许缺省，engine 自动降级）
+    assert.equal(typeof adapter.sendFile, 'function')
     assert.equal(adapter.addStatusReaction, undefined)
     assert.equal(adapter.sendChoices, undefined)
 
@@ -888,6 +891,275 @@ test('脱敏：send 失败的错误信息不含 token / Authorization', async ()
     assert.ok(!caught.message.includes('bad '))
   } finally {
     await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------- 出站文件（M4 sendFile）
+
+const OUTBOUND_TMP_PREFIX = 'dsh-im-wx-out-'
+
+/** 当前系统临时目录里本适配器创建的出站目录（用来断言「上传期间存在、结束后必删」）。 */
+function outboundTmpDirs () {
+  try {
+    return readdirSync(tmpdir()).filter((name) => name.startsWith(OUTBOUND_TMP_PREFIX))
+  } catch {
+    return []
+  }
+}
+
+function pdfBytes (padding = 32) {
+  const bytes = new Uint8Array(5 + padding)
+  bytes.set([0x25, 0x50, 0x44, 0x46, 0x2d]) // %PDF-
+  for (let index = 5; index < bytes.length; index += 1) bytes[index] = index % 251
+  return bytes
+}
+
+test('sendFile：文件 → getuploadurl → CDN AES 加密上传 → file_item', async () => {
+  const dir = tmpDir()
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue()))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  const bytes = pdfBytes(48)
+  try {
+    await adapter.sendFile(USER_ID, { name: '../../季度报告.pdf', data: bytes })
+
+    // getuploadurl：media_type 3（文件）/ 原文字节数 / md5 / PKCS7 后长度 / 随机 key 与 filekey
+    const upload = router.last('getuploadurl').body
+    assert.equal(upload.media_type, 3)
+    assert.equal(upload.to_user_id, USER_ID)
+    assert.equal(upload.rawsize, bytes.length)
+    assert.equal(upload.rawfilemd5, createHash('md5').update(Buffer.from(bytes)).digest('hex'))
+    assert.equal(upload.filesize, aesEcbPaddedSize(bytes.length))
+    assert.equal(upload.no_need_thumb, true)
+    assert.match(upload.aeskey, /^[0-9a-f]{32}$/)
+    assert.match(upload.filekey, /^[0-9a-f]{32}$/)
+
+    // CDN 上传：POST 密文，URL 带 upload_param + filekey；用 getuploadurl 的 aeskey 必须能解回原文
+    const cdnCall = router.last('cdn-upload')
+    assert.equal(cdnCall.init.method, 'POST')
+    assert.equal(cdnCall.init.headers['content-type'], 'application/octet-stream')
+    assert.match(cdnCall.url, /\/upload\?encrypted_query_param=EXAMPLE_UPLOAD_PARAM&filekey=[0-9a-f]{32}$/)
+    const ciphertext = cdnCall.init.body
+    assert.ok(Buffer.isBuffer(ciphertext) || ciphertext instanceof Uint8Array)
+    assert.equal(ciphertext.length, aesEcbPaddedSize(bytes.length))
+    assert.deepEqual(decryptAesEcb(Buffer.from(ciphertext), Buffer.from(upload.aeskey, 'hex')), Buffer.from(bytes))
+
+    // sendmessage：file_item + 清洗后的 basename + 加密下载引用
+    const message = router.last('sendmessage').body
+    assert.equal(message.msg.to_user_id, USER_ID)
+    assert.equal(message.msg.message_type, 2)
+    assert.equal(message.msg.message_state, 2)
+    const item = message.msg.item_list[0]
+    assert.equal(item.type, 4)
+    assert.equal(item.file_item.file_name, '季度报告.pdf')
+    assert.equal(item.file_item.len, String(bytes.length))
+    assert.equal(item.file_item.media.encrypt_query_param, 'EXAMPLE_DOWNLOAD_PARAM')
+    assert.equal(item.file_item.media.encrypt_type, 1)
+    // 出站 aes_key 约定 base64(hex 字符串)（官方插件同款）
+    assert.equal(item.file_item.media.aes_key, Buffer.from(upload.aeskey, 'ascii').toString('base64'))
+  } finally {
+    await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：按扩展名路由 image_item / video_item / file_item', async () => {
+  const dir = tmpDir()
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue()))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  try {
+    await adapter.sendFile(USER_ID, { name: 'photo.PNG', data: pngBytes(16) })
+    assert.equal(router.last('getuploadurl').body.media_type, 1)
+    const imageItem = router.last('sendmessage').body.msg.item_list[0]
+    assert.equal(imageItem.type, 2)
+    assert.equal(typeof imageItem.image_item.mid_size, 'number')
+    assert.equal(imageItem.image_item.media.encrypt_type, 1)
+
+    await adapter.sendFile(USER_ID, { name: 'clip.mp4', data: new Uint8Array([0, 1, 2, 3]) })
+    assert.equal(router.last('getuploadurl').body.media_type, 2)
+    const videoItem = router.last('sendmessage').body.msg.item_list[0]
+    assert.equal(videoItem.type, 5)
+    assert.equal(typeof videoItem.video_item.video_size, 'number')
+
+    await adapter.sendFile(USER_ID, { name: 'notes.txt', data: new Uint8Array([104, 105]) })
+    assert.equal(router.last('getuploadurl').body.media_type, 3)
+    assert.equal(router.last('sendmessage').body.msg.item_list[0].type, 4)
+  } finally {
+    await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：超限 20MB / 空内容 / 非字节 → 本地普通错误，不发任何请求', async () => {
+  const dir = tmpDir()
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue()))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  try {
+    await assert.rejects(
+      adapter.sendFile(USER_ID, { name: 'big.bin', data: new Uint8Array(20 * 1024 * 1024 + 1) }),
+      /20MB/,
+    )
+    await assert.rejects(adapter.sendFile(USER_ID, { name: 'empty.bin', data: new Uint8Array(0) }), /内容为空/)
+    await assert.rejects(adapter.sendFile(USER_ID, { name: 'x.bin', data: 'not-bytes' }), /内容为空/)
+    await assert.rejects(adapter.sendFile('', { name: 'a.bin', data: new Uint8Array(1) }), /chatId/)
+    assert.equal(router.calls.length, 0, '本地校验失败不能发起任何请求')
+    assert.equal(outboundTmpDirs().length, 0, '本地校验失败不能留下临时目录')
+  } finally {
+    await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：文件名只留 basename 并截断到 120 字符', async () => {
+  const dir = tmpDir()
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue()))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  const bytes = new Uint8Array([1, 2, 3])
+  try {
+    await adapter.sendFile(USER_ID, { name: '/tmp/evil/../x.pdf', data: bytes })
+    assert.equal(router.last('sendmessage').body.msg.item_list[0].file_item.file_name, 'x.pdf')
+    assert.equal(router.last('cdn-upload').init.body.length, aesEcbPaddedSize(bytes.length))
+
+    await adapter.sendFile(USER_ID, { name: `${'a'.repeat(200)}.pdf`, data: bytes })
+    assert.equal(router.last('sendmessage').body.msg.item_list[0].file_item.file_name.length, 120)
+
+    // 空文件名回退 'file'（不让路径/控制字符上线）
+    await adapter.sendFile(USER_ID, { name: '', data: bytes })
+    assert.equal(router.last('sendmessage').body.msg.item_list[0].file_item.file_name, 'file')
+  } finally {
+    await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile 上传失败分类：getuploadurl 400 → 拒收；CDN 429 → 限流；CDN 5xx/网络 → 未知', async () => {
+  const dir = tmpDir()
+  const bytes = new Uint8Array([9, 9, 9])
+  async function attempt (routes) {
+    const router = createFetchRouter(baseRoutes(createUpdatesQueue(), routes))
+    const adapter = makeChannel(router, { cursorDir: dir })
+    let caught
+    try {
+      await adapter.sendFile(USER_ID, { name: 'a.bin', data: bytes })
+    } catch (error) {
+      caught = error
+    } finally {
+      await adapter.stop()
+    }
+    return { caught, router }
+  }
+  try {
+    const rejected = await attempt({ getuploadurl: async () => jsonResponse({ ret: 1001, errcode: 1001 }, 400) })
+    assert.equal(isDefiniteSendFailure(rejected.caught), true, 'getuploadurl 400 = 明确拒收')
+    assert.equal(rejected.router.method('cdn-upload').length, 0, '拿不到上传地址就不上传')
+
+    const limited = await attempt({ 'cdn-upload': async () => jsonResponse({}, 429, { 'retry-after': '2' }) })
+    assert.equal(isDefiniteSendFailure(limited.caught), true)
+    assert.equal(limited.caught.retryAfterMs, 2000)
+
+    const serverError = await attempt({ 'cdn-upload': async () => jsonResponse({ ret: 0 }, 500) })
+    assert.equal(isDefiniteSendFailure(serverError.caught), false, '5xx = 送达未知')
+    assert.match(serverError.caught.message, /送达未知/)
+    assert.equal(serverError.router.method('sendmessage').length, 0)
+
+    const network = await attempt({ 'cdn-upload': async () => { throw new Error('socket hang up') } })
+    assert.equal(isDefiniteSendFailure(network.caught), false)
+    assert.match(network.caught.message, /送达未知/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile 发送失败分类：sendmessage 403 → 拒收；500 → 未知', async () => {
+  const dir = tmpDir()
+  const bytes = new Uint8Array([7])
+  async function attempt (status) {
+    const router = createFetchRouter(baseRoutes(createUpdatesQueue(), {
+      sendmessage: async () => jsonResponse({ ret: 0 }, status),
+    }))
+    const adapter = makeChannel(router, { cursorDir: dir })
+    let caught
+    try {
+      await adapter.sendFile(USER_ID, { name: 'a.bin', data: bytes })
+    } catch (error) {
+      caught = error
+    } finally {
+      await adapter.stop()
+    }
+    return caught
+  }
+  try {
+    const rejected = await attempt(403)
+    assert.equal(isDefiniteSendFailure(rejected), true)
+    const unknown = await attempt(500)
+    assert.equal(isDefiniteSendFailure(unknown), false)
+    assert.match(unknown.message, /送达未知/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：临时文件 0600、上传期间存在、结束后必删', async () => {
+  const dir = tmpDir()
+  const before = new Set(outboundTmpDirs())
+  let observed
+  const bytes = pdfBytes(24)
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue(), {
+    getuploadurl: async () => {
+      // 在上传请求发出的瞬间快照临时目录：那时文件必然还在
+      const created = outboundTmpDirs().filter((name) => !before.has(name))
+      observed = created.map((name) => {
+        const dirPath = join(tmpdir(), name)
+        const entries = readdirSync(dirPath)
+        const filePath = join(dirPath, entries[0])
+        // 目录在 sendFile 返回后必删，所以内容/权限必须在 hook 内读取并快照下来
+        return { entries, mode: statSync(filePath).mode & 0o777, content: readFileSync(filePath) }
+      })
+      return jsonResponse({ ret: 0, upload_param: 'EXAMPLE_UPLOAD_PARAM' })
+    },
+  }))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  try {
+    await adapter.sendFile(USER_ID, { name: 'report.pdf', data: Buffer.from(bytes) })
+    assert.equal(observed.length, 1, '上传期间应有且只有一个出站临时目录')
+    assert.deepEqual(observed[0].entries, ['report.pdf'])
+    assert.equal(observed[0].mode, 0o600, '临时文件必须 0600')
+    assert.deepEqual(observed[0].content, Buffer.from(bytes))
+    assert.equal(
+      outboundTmpDirs().filter((name) => !before.has(name)).length,
+      0,
+      '结束后临时目录必须删除',
+    )
+  } finally {
+    await adapter.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：aeskey / filekey / 上传参数 / token 不进日志与错误', async () => {
+  const dir = tmpDir()
+  const sink = createLogSink()
+  const router = createFetchRouter(baseRoutes(createUpdatesQueue(), {
+    sendmessage: async () => jsonResponse({ ret: 500, errcode: 500 }, 500),
+  }))
+  const adapter = makeChannel(router, { cursorDir: dir, log: sink.log })
+  let caught
+  try {
+    await adapter.sendFile(USER_ID, { name: 'a.bin', data: new Uint8Array([1, 2, 3, 4]) })
+  } catch (error) {
+    caught = error
+  } finally {
+    await adapter.stop()
+  }
+  try {
+    const upload = router.last('getuploadurl').body
+    assert.ok(caught instanceof Error)
+    for (const secret of [TOKEN, upload.aeskey, upload.filekey, 'EXAMPLE_UPLOAD_PARAM', 'EXAMPLE_DOWNLOAD_PARAM']) {
+      assert.ok(!caught.message.includes(secret), `错误不能包含 ${secret}`)
+      assert.ok(!sink.text().includes(secret), `日志不能包含 ${secret}`)
+    }
+    assert.ok(!caught.message.includes('Bearer'))
+  } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -1,8 +1,8 @@
-# 企业微信渠道（M3）
+# 企业微信渠道（M3 · M4 文件出站）
 
 > 适配器实现：[`lib/channels/wecom.js`](../lib/channels/wecom.js) · 离线测试：[`scripts/test-wecom.mjs`](../scripts/test-wecom.mjs) · 平台元数据：[`lib/channels/registry.js`](../lib/channels/registry.js) · 可选依赖：`@wecom/aibot-node-sdk`
 
-M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接收消息（文字 / 图文混排 / 语音 / 图片 / 文件）、回文字 / markdown / 模板卡片按钮，并支持只读诊断。企业微信**不需要公网 webhook**，但回复语义与 Telegram / 飞书不同（见「回调帧与主动推送」）。
+M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接收消息（文字 / 图文混排 / 语音 / 图片 / 文件）、回文字 / markdown / 模板卡片按钮，并支持只读诊断；M4 补齐**出站文件**（`sendFile`）。企业微信**不需要公网 webhook**，但回复语义与 Telegram / 飞书不同（见「回调帧与主动推送」）。
 
 ## 能力范围
 
@@ -15,11 +15,12 @@ M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接�
 | 入站文件 | 下载 + 解密 → `{ kind:'file', data, name }`（basename），≤20MB；企业微信不提供可信 MIME |
 | 入站语音 | `voice.content` 转写文本进 `text`；没有转写时用 `media[{kind:'voice-text'}]` 占位，交给引擎提示而不是静默丢 |
 | 出站 | 优先复用回调帧发流式回复（`replyStream`，内容按 markdown 渲染）；回调帧过期/超限时主动推送 `markdown` |
+| 文件出站 | `sendFile(chatId, { name, data }, signal)`：临时文件（0600、finally 必删）→ SDK `uploadMedia` 拿 `media_id` → 优先 `replyMedia` 复用回调帧，帧缺失/过期/超限时降级主动推送 `{ msgtype:'file', file:{ media_id } }`；≤20MB |
 | 按钮 | `sendChoices` → 文本 + 编号先送达，再发 `template_card`（`button_interaction`，按钮 `key` = 引擎 token）；最多 6 个按钮 |
 | 回调 | `event.template_card_event` → `{ text:'', actionToken: event_key }`；卡片更新只在事件后 **5 秒**窗口内，超时/失败不重试 |
 | 连接合并 | **`skipMerge = true`**：回复必须挂在回调帧上，不能等消息合并窗口 |
 | 诊断 | `probe()`：凭据 + 本地连接状态 + 现有连接 `ping` 回执；不建新连接、不发消息 |
-| 不支持 | 出站文件（`sendFile`）、typing、状态表情、流式中间帧、群内非 @ 消息 |
+| 不支持 | typing、状态表情、流式中间帧、群内非 @ 消息 |
 
 ## 接入步骤
 
@@ -33,7 +34,7 @@ M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接�
 4. **添加账号**：DSH Web → 设置 → **IM** → 添加 **企业微信**，填 Bot ID / Secret。Secret 进凭据库，`accounts.json` 只存 `<field>Ref`。
 5. **私聊准入**：按引擎规则，私聊默认仅「已批准」用户可驱动 agent。群聊由平台侧决定是否推送（只有 @ 机器人时），适配器拿到即视为 addressed。
 
-> 平台元数据：`implemented` 已由集成侧置为 `true`，适配器已由 `registry.createChannel('wecom')` 接入。两处能力旗标仍建议核对：`capabilities.choices` 目前是 `false`（适配器已实现 `sendChoices`，建议改 `true`）；`capabilities.files` 是 `true` 但本适配器**只支持入站文件**、出站 `sendFile` 未实现（M4）。
+> 平台元数据：`implemented` 已由集成侧置为 `true`，适配器已由 `registry.createChannel('wecom')` 接入。`capabilities.files` 现在入站 + 出站都成立；`capabilities.choices` 仍是 `false`（适配器已实现 `sendChoices`，实际能力与旗标不一致，建议集成侧改 `true`）。
 
 ## 回调帧与主动推送
 
@@ -92,6 +93,22 @@ M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接�
 
 > 说明：只有 400/403/429 被视为「平台明确拒收」。其它业务错误码（如参数类 errcode）按「送达未知」保守处理，宁可让用户看到失败提示，也不冒险重复发送。
 
+## 文件出站（`sendFile`，M4）
+
+`sendFile(chatId, { name, data }, signal)` 的流程：
+
+1. **落临时文件**：`os.tmpdir()` 下 `mkdtemp('dsh-im-wc-out-')`（目录 0700）+ 目标文件 **0600**；`finally` 无条件 `rm -rf`。文件名只留 basename 并截断到 120 字符（空名回退 `file`）。
+2. **上传**：读回落盘字节 → SDK `client.uploadMedia(bytes, { type:'file', filename })` → `{ media_id }`。
+3. **发送（优先被动）**：取该聊天的可用回调帧——先看待回复帧，再看刚刚 `replyStream` 用过的帧（`replyMedia` 与 `replyStream` 共用同一个回调帧，同 TTL 120s）→ `client.replyMedia(frame, 'file', media_id)`。
+4. **降级（主动）**：没有可用帧、SDK 无 `replyMedia`、或帧已过期（`errcode 846605`）时，改走现有主动推送路径：`sendMessage(chatId, { msgtype:'file', file:{ media_id } })`。
+
+限制与语义：
+
+- **≤20MB**：超限、空内容、`data` 不是字节数组、空 `chatId` 都在本地抛普通 `Error`（不上传、不发送、不留临时文件）。
+- 上传与发送失败都按上一张表分类：400/403/429 → `DeliveryRejected`（429 带 `retry_after`）；5xx / 网络 / 未知业务码 → 普通 `Error`（送达未知，绝不自动重发）。
+- 回调帧 120s TTL / 单聊天 20 帧上限沿用既有队列；超限后旧帧被清空，文件自然走主动推送。
+- `signal` 会 abort 上传 / 回复调用与临时文件写入后的每一步；临时目录仍在 `finally` 删除。
+
 ## 按钮（`sendChoices`）
 
 1. 先发「正文 + 编号选项」：`请选择操作\n\n1. 批准\n2. 拒绝`。文本走与 `send` 相同的被动/主动路径，这样卡片不可用时用户仍能回复序号。
@@ -132,11 +149,12 @@ M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接�
 - SDK 自带 logger 被替换为静音实现：只记一行「SDK 请求或连接异常（敏感详情已隐藏）」，避免 axios/SDK 把含凭据的请求配置写进日志。
 - 媒体 URL 不落日志；下载禁止重定向且只接受 HTTPS；AES key 只进解密调用。
 - 诊断只回静态原因码，不回平台 `errmsg` / 用户内容。
+- 出站文件：临时目录 0700 / 文件 0600，`finally` 必删；`media_id` 只出现在请求体里，不进日志 / 错误 / status；上传失败只回「企业微信 上传文件 …」摘要（经 `redact()`）。
 
-## 已知限制（M3）
+## 已知限制（M3–M4）
 
-- **registry 能力旗标与实际能力的偏差**：`capabilities.choices` 仍是 `false`（实际已实现按钮）；`capabilities.files` 是 `true`（实际只支持入站文件，出站 `sendFile` 未实现）。`registry.js` 不在本任务改动范围，需要集成侧按真实能力调整。
-- **没有出站文件**：`sendFile` 未实现（引擎会跳过回传文件并提示），M4 再补。
+- **registry 能力旗标与实际能力的偏差**：`capabilities.choices` 仍是 `false`（实际已实现按钮）；`capabilities.files` 已同时覆盖入站与出站。`registry.js` 不在本任务改动范围，需要集成侧按真实能力调整。
+- **出站文件依赖 SDK 的 `uploadMedia` / `replyMedia`**：旧版 SDK 缺这两个方法时，缺 `uploadMedia` 直接报错（无法上传），缺 `replyMedia` 则降级为主动推送；主动推送的 `msgtype:'file'` 是否被目标会话接受取决于平台版本，失败会按 400/403 拒收或未知处理。
 - **没有 typing / 状态表情**：企业微信没有对应的稳定回执接口；`addStatusReaction` 刻意不实现（引擎会按能力缺失跳过）。
 - **回调帧只有 120s / 20 条**：超时或突发超限会改主动推送；`skipMerge` 也意味着短时间连发不会合并成一次任务。
 - **卡片更新不重试**：5 秒窗口外更新必然失败，只记日志；卡片停在原状态。
@@ -151,11 +169,12 @@ M3 新增企业微信智能机器人渠道：通过 SDK 的 WebSocket 长连接�
 node --test scripts/test-wecom.mjs
 ```
 
-**25 个用例**，全部用注入的假 SDK + 假 `fetchImpl` 驱动，不触网、不读真实凭据：
+**34 个用例**，全部用注入的假 SDK + 假 `fetchImpl` 驱动，不触网、不读真实凭据：
 
 - 契约与工厂（字段 / `skipMerge` / 缺凭据）、start/stop 幂等与重启、鉴权失败、stop 后不再处理入站；
 - 入站归一化：text 私聊/群聊、mixed 图文（下载 + 解密 + `redirect:'error'` + AES key 不入日志）、图片超限/下载失败/解密失败仍保留文字、纯图片失败只回提示、>4 张图片、file 下载与 basename、>20MB 文件、voice 有/无转写、忽略坏帧、handler 隔离、msgid 去重；
 - 卡片：归一化 `actionToken`、5 秒内更新卡片、更新失败不重试、群聊 kind、坏事件忽略；
 - 出站：回调帧被动回复 / 无帧主动推送、846605 降级、TTL 过期降级、20 帧上限降级、429/400/403/5xx/网络分类；
 - 按钮：文本+编号与 `template_card` payload（按钮 `key`=token、≤6、task_id）、卡片拒收降级、空按钮退化、回调帧路径；
+- 文件出站（M4）：复用文本回复帧 / 待回复帧 `replyMedia`、无帧与帧过期（846605）与缺 `replyMedia` 三种降级、20MB/空内容/非字节本地拒绝、basename 与 120 字符截断、上传 400/403/429/5xx/网络分类、发送 403/500 分类、临时目录 0600 且结束后必删、缺 `uploadMedia` 明确报错、secret 不进错误与日志；
 - 安全与诊断：secret/AES key 不进日志/错误/status、SDK logger 静音、probe 未启动/运行中 ping/401 类/限流/超时/取消、媒体失败日志只含静态原因码。

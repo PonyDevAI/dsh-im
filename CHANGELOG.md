@@ -2,6 +2,36 @@
 
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
+## 0.5.0 — 2026-10-26
+
+M4：**Discord / Slack + 全渠道文件出站**（仍不做真机联调，全部离线验证）。渠道覆盖与 `@michengai/dsh-im-connect` 对齐（9 个平台）。
+
+### 新增
+
+- **Discord 渠道**：Gateway v10（零依赖），identify/resume + 心跳 ack 检测、断线退避；私聊 / 频道 @bot / 自建 thread 免 @；附件（图片 ≤10 MB、文件 ≤20 MB）下载；`components` 按钮与 `MESSAGE_COMPONENT` 回调；`sendFile` multipart；typing 与表情回执；只读 probe。
+- **Slack 渠道**：Socket Mode（零依赖），`apps.connections.open` + envelope ack + 重连退避；`message` / `app_mention`，频道被 @ 后在线程内回复、已参与线程免重复 @；附件（`files.slack.com` 白名单）；Block Kit 按钮与 `block_actions` 回调；两步 `sendFile` 上传；reactions 状态回执；只读 probe。
+- **钉钉出站文件**：媒体上传（`media/upload`）→ 文件消息主动发送（`sessionWebhook` 无文件能力，固定走主动发送 API）；≤20 MB、临时文件清理、错误分类与脱敏。
+- **企业微信出站文件**：`uploadMedia` → 优先回调帧 `replyMedia`，帧缺失/过期降级主动推送；≤20 MB。
+- **微信出站文件**：`getuploadurl`（md5/PKCS7/随机 aeskey）→ CDN AES-128-ECB 上传 → `sendmessage` 媒体 item（图片/视频/文件三类）；≤20 MB、临时文件清理与脱敏。
+- **测试**：Discord 15、Slack 27、企微 25→34、微信 26→34、钉钉 15→20；全量 `npm test` **241/241**。
+
+### 变更
+
+- 渠道注册表：Discord / Slack 启用；9 个平台全部可用。
+- 版本升到 `0.5.0`；Discord / Slack 运行时零依赖（仅内置 fetch/WebSocket）。
+
+### 安全
+
+- Discord / Slack token 全程脱敏；Gateway resume 状态与 Socket 会话不落日志。
+- 全渠道出站文件统一 ≤20 MB、文件名 basename 化、临时文件 0600 且用完即删。
+
+### 已知限制
+
+- 未做真机 / 真实开放平台联调（全部假 fetch / 假 WebSocket / 假 SDK 离线验证）。
+- Discord 需开 Message Content Intent；Slack 需按文档配置 scopes 与事件订阅；两者均不做流式编辑 / slash commands。
+- QQ 无按钮 / typing / reaction / 扫码；微信仅私聊、仅扫码。
+- 同一 DSH 实例面向一个人（互信小团队群聊可用）；不做多租户、用户级配额与公网入口。
+
 ## 0.4.0 — 2026-10-26
 
 M3：**国内四渠道 + 扫码绑定**（仍不做真机联调，全部离线验证）。

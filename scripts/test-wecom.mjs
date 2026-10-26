@@ -3,6 +3,9 @@
 // 所有 WebSocket（SDK）与 HTTP（fetch）都由注入的假实现驱动：不读真实凭据、不连企业微信。
 // 运行：node --test scripts/test-wecom.mjs
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { DeliveryRejected, assertAdapter, isDefiniteSendFailure } from '../lib/channels/contract.js'
@@ -78,6 +81,8 @@ function createHarness () {
     sendMessage: null,
     reply: null,
     updateTemplateCard: null,
+    uploadMedia: null,
+    replyMedia: null,
     fetch: null,
     decrypt: null,
   }
@@ -91,7 +96,16 @@ function createHarness () {
       this.options = options
       this.handlers = new Map()
       this.isConnected = false
-      this.calls = { replyStream: [], sendMessage: [], reply: [], updateTemplateCard: [], connect: 0, disconnect: 0 }
+      this.calls = {
+        replyStream: [],
+        sendMessage: [],
+        reply: [],
+        updateTemplateCard: [],
+        uploadMedia: [],
+        replyMedia: [],
+        connect: 0,
+        disconnect: 0,
+      }
       clients.push(this)
     }
 
@@ -148,6 +162,18 @@ function createHarness () {
     async updateTemplateCard (frame, card) {
       this.calls.updateTemplateCard.push({ frame, card })
       if (typeof behaviors.updateTemplateCard === 'function') return behaviors.updateTemplateCard({ frame, card })
+      return { errcode: 0 }
+    }
+
+    async uploadMedia (data, options) {
+      this.calls.uploadMedia.push({ data, options })
+      if (typeof behaviors.uploadMedia === 'function') return behaviors.uploadMedia({ data, options })
+      return { media_id: 'EXAMPLE_MEDIA_ID' }
+    }
+
+    async replyMedia (frame, type, mediaId) {
+      this.calls.replyMedia.push({ frame, type, mediaId })
+      if (typeof behaviors.replyMedia === 'function') return behaviors.replyMedia({ frame, type, mediaId })
       return { errcode: 0 }
     }
   }
@@ -901,4 +927,282 @@ test('媒体下载失败日志只含静态原因码（不含 URL / 签名 / AES 
   assert.ok(!text.includes('TEST_SIG'))
   assert.ok(!text.includes('wecom.example.invalid'))
   assert.ok(!text.includes(SECRET))
+})
+
+// ---------------------------------------------------------------- 出站文件（M4 sendFile）
+
+const OUTBOUND_TMP_PREFIX = 'dsh-im-wc-out-'
+
+/** 当前系统临时目录里本适配器创建的出站目录（断言「上传期间存在、结束后必删」）。 */
+function outboundTmpDirs () {
+  try {
+    return readdirSync(tmpdir()).filter((name) => name.startsWith(OUTBOUND_TMP_PREFIX))
+  } catch {
+    return []
+  }
+}
+
+/** 让 adapter 收到一条入站消息（rememberFrame 之后才有待回复回调帧）。 */
+async function receiveText (harness, adapter, seen, msgid = 'm_outbound') {
+  harness.client.emit('message', frame(textBody({ msgid }), `req_${msgid}`))
+  await waitFor(() => seen.length === 1, `入站消息 ${msgid}`)
+}
+
+test('sendFile：复用文本回复用过的回调帧 replyMedia（解析 basename、不占主动推送）', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    await receiveText(harness, adapter, seen)
+    await adapter.send('user_1', '文件已生成')
+
+    const bytes = Buffer.from('%PDF-1.4 EXAMPLE outbound', 'utf8')
+    await adapter.sendFile('user_1', { name: '../../季度报表.pdf', data: bytes })
+
+    const upload = harness.client.calls.uploadMedia[0]
+    assert.ok(Buffer.isBuffer(upload.data), 'uploadMedia 收 Buffer')
+    assert.deepEqual(upload.data, bytes)
+    assert.deepEqual(upload.options, { type: 'file', filename: '季度报表.pdf' })
+
+    const reply = harness.client.calls.replyMedia[0]
+    assert.equal(reply.type, 'file')
+    assert.equal(reply.mediaId, 'EXAMPLE_MEDIA_ID')
+    assert.equal(reply.frame, harness.client.calls.replyStream[0].frame, '必须复用文本回复的同一个回调帧')
+    assert.equal(harness.client.calls.sendMessage.length, 0, '有帧时不走主动推送')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：没先发文字时复用待回复帧；没有帧则降级主动 file 推送', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    await receiveText(harness, adapter, seen, 'm_file_only')
+    await adapter.sendFile('user_1', { name: 'a.bin', data: new Uint8Array([1, 2, 3]) })
+    assert.equal(harness.client.calls.replyMedia.length, 1, '待回复帧仍在：直接 replyMedia')
+    assert.equal(harness.client.calls.sendMessage.length, 0)
+
+    // 另一个从未发过消息的会话：没有回调帧 → 主动推送 file 消息
+    await adapter.sendFile('user_noframe', { name: 'b.pdf', data: new Uint8Array([4, 5]) })
+    assert.equal(harness.client.calls.replyMedia.length, 1)
+    const pushed = harness.client.calls.sendMessage.find((call) => call.chatId === 'user_noframe')
+    assert.equal(pushed.body.msgtype, 'file')
+    assert.deepEqual(pushed.body.file, { media_id: 'EXAMPLE_MEDIA_ID' })
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：回调帧过期（846605）降级主动推送；SDK 缺 replyMedia 也降级', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    await receiveText(harness, adapter, seen, 'm_expired')
+    harness.behaviors.replyMedia = async () => { throw Object.assign(new Error('callback expired'), { errcode: 846605 }) }
+    await adapter.sendFile('user_1', { name: 'a.pdf', data: new Uint8Array([1]) })
+    assert.equal(harness.client.calls.replyMedia.length, 1)
+    const pushed = harness.client.calls.sendMessage.find((call) => call.chatId === 'user_1' && call.body.msgtype === 'file')
+    assert.ok(pushed, '过期后必须降级为主动 file 推送')
+
+    harness.behaviors.replyMedia = null
+    harness.client.replyMedia = undefined // 模拟旧版 SDK 没有 replyMedia
+    await adapter.sendFile('user_2', { name: 'b.pdf', data: new Uint8Array([2]) })
+    assert.ok(harness.client.calls.sendMessage.some((call) => call.chatId === 'user_2' && call.body.msgtype === 'file'))
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：超限 20MB / 空内容 / 非字节 / 空 chatId → 本地错误，不上传不发送', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  try {
+    await adapter.start()
+    await assert.rejects(
+      adapter.sendFile('user_1', { name: 'big.bin', data: new Uint8Array(20 * 1024 * 1024 + 1) }),
+      /20MB/,
+    )
+    await assert.rejects(adapter.sendFile('user_1', { name: 'empty.bin', data: new Uint8Array(0) }), /内容为空/)
+    await assert.rejects(adapter.sendFile('user_1', { name: 'x.bin', data: 'not-bytes' }), /内容为空/)
+    await assert.rejects(adapter.sendFile('', { name: 'a.bin', data: new Uint8Array(1) }), /chatId/)
+    assert.equal(harness.client.calls.uploadMedia.length, 0)
+    assert.equal(outboundTmpDirs().length, 0, '本地校验失败不能留下临时目录')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：文件名只留 basename 并截断到 120 字符', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  try {
+    await adapter.start()
+    await adapter.sendFile('user_1', { name: '/tmp/evil/../x.pdf', data: new Uint8Array([1]) })
+    assert.equal(harness.client.calls.uploadMedia[0].options.filename, 'x.pdf')
+
+    await adapter.sendFile('user_1', { name: `${'a'.repeat(200)}.pdf`, data: new Uint8Array([1]) })
+    assert.equal(harness.client.calls.uploadMedia[1].options.filename.length, 120)
+
+    await adapter.sendFile('user_1', { name: '', data: new Uint8Array([1]) })
+    assert.equal(harness.client.calls.uploadMedia[2].options.filename, 'file')
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile 上传失败分类：400/403/429 → 拒收（429 带 retryAfterMs）；5xx/网络 → 未知', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  async function attempt (behavior) {
+    harness.behaviors.uploadMedia = behavior
+    let caught
+    try {
+      await adapter.sendFile('user_upload_err', { name: 'a.bin', data: new Uint8Array([1]) })
+    } catch (error) {
+      caught = error
+    }
+    return caught
+  }
+  try {
+    await adapter.start()
+    assert.equal(isDefiniteSendFailure(await attempt(async () => { throw Object.assign(new Error('bad'), { httpStatus: 400 }) })), true)
+    assert.equal(isDefiniteSendFailure(await attempt(async () => { throw Object.assign(new Error('forbidden'), { status: 403 }) })), true)
+    const limited = await attempt(async () => { throw Object.assign(new Error('rate limited'), { errcode: 429, retry_after: 2 }) })
+    assert.equal(isDefiniteSendFailure(limited), true)
+    assert.equal(limited.retryAfterMs, 2000)
+    const unknown = await attempt(async () => { throw Object.assign(new Error('server'), { httpStatus: 500 }) })
+    assert.equal(isDefiniteSendFailure(unknown), false)
+    assert.match(unknown.message, /送达未知/)
+    const offline = await attempt(async () => { throw new Error('socket hang up') })
+    assert.equal(isDefiniteSendFailure(offline), false)
+    assert.match(offline.message, /送达未知/)
+    // 上传失败不应走到 replyMedia / 主动推送
+    assert.equal(harness.client.calls.replyMedia.length, 0)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile 发送失败分类：replyMedia 403 → 拒收；降级主动推送 400 拒收 / 500 未知', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    await receiveText(harness, adapter, seen, 'm_send_err')
+    harness.behaviors.replyMedia = async () => { throw Object.assign(new Error('bad request'), { httpStatus: 400 }) }
+    const rejected = await (async () => {
+      try {
+        await adapter.sendFile('user_1', { name: 'a.bin', data: new Uint8Array([1]) })
+      } catch (error) {
+        return error
+      }
+      return undefined
+    })()
+    assert.equal(isDefiniteSendFailure(rejected), true, 'replyMedia 400 = 明确拒收')
+
+    harness.behaviors.replyMedia = null
+    harness.behaviors.sendMessage = async () => { throw Object.assign(new Error('bad request'), { httpStatus: 400 }) }
+    const pushedRejected = await (async () => {
+      try {
+        await adapter.sendFile('user_push400', { name: 'a.bin', data: new Uint8Array([1]) })
+      } catch (error) {
+        return error
+      }
+      return undefined
+    })()
+    assert.equal(isDefiniteSendFailure(pushedRejected), true)
+
+    harness.behaviors.sendMessage = async () => { throw Object.assign(new Error('server'), { httpStatus: 500 }) }
+    const pushedUnknown = await (async () => {
+      try {
+        await adapter.sendFile('user_push500', { name: 'a.bin', data: new Uint8Array([1]) })
+      } catch (error) {
+        return error
+      }
+      return undefined
+    })()
+    assert.equal(isDefiniteSendFailure(pushedUnknown), false)
+    assert.match(pushedUnknown.message, /送达未知/)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：临时文件 0600、上传期间存在、结束后必删', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness)
+  const before = new Set(outboundTmpDirs())
+  const bytes = Buffer.from('%PDF-1.4 temp check', 'utf8')
+  let observed
+  try {
+    await adapter.start()
+    harness.behaviors.uploadMedia = async ({ data, options }) => {
+      // 上传发生在临时文件生命周期内：此刻快照目录内容 / 权限 / 字节
+      const created = outboundTmpDirs().filter((name) => !before.has(name))
+      observed = created.map((name) => {
+        const dirPath = join(tmpdir(), name)
+        const entries = readdirSync(dirPath)
+        const filePath = join(dirPath, entries[0])
+        return { entries, mode: statSync(filePath).mode & 0o777, content: readFileSync(filePath) }
+      })
+      assert.deepEqual(data, bytes)
+      assert.equal(options.filename, 'r.pdf')
+      return { media_id: 'EXAMPLE_MEDIA_ID' }
+    }
+    await adapter.sendFile('user_1', { name: 'r.pdf', data: bytes })
+    assert.equal(observed.length, 1, '上传期间应有且只有一个出站临时目录')
+    assert.deepEqual(observed[0].entries, ['r.pdf'])
+    assert.equal(observed[0].mode, 0o600, '临时文件必须 0600')
+    assert.deepEqual(observed[0].content, bytes)
+    assert.equal(
+      outboundTmpDirs().filter((name) => !before.has(name)).length,
+      0,
+      '结束后临时目录必须删除',
+    )
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile：SDK 缺 uploadMedia → 明确报错；日志/错误不含 secret 或临时内容', async () => {
+  const harness = createHarness()
+  const logs = []
+  const adapter = makeAdapter(harness, { log: (line) => logs.push(line) })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    await receiveText(harness, adapter, seen, 'm_redact')
+    harness.client.uploadMedia = undefined
+    await assert.rejects(adapter.sendFile('user_1', { name: 'a.bin', data: new Uint8Array([1]) }), /uploadMedia/)
+
+    harness.client.uploadMedia = async () => ({ media_id: 'EXAMPLE_MEDIA_ID' })
+    harness.behaviors.replyMedia = async () => { throw Object.assign(new Error(`boom ${SECRET} ${BOT_ID}`), { httpStatus: 500 }) }
+    const caught = await (async () => {
+      try {
+        await adapter.sendFile('user_1', { name: 'a.bin', data: new Uint8Array([1]) })
+      } catch (error) {
+        return error
+      }
+      return undefined
+    })()
+    assert.ok(caught instanceof Error)
+    for (const secret of [SECRET, BOT_ID]) {
+      assert.ok(!caught.message.includes(secret), `错误不能包含 ${secret}`)
+      assert.ok(!logs.join('\n').includes(secret), `日志不能包含 ${secret}`)
+    }
+  } finally {
+    await adapter.stop()
+  }
 })

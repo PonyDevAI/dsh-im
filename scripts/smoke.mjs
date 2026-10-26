@@ -680,7 +680,8 @@ await test('渠道元数据：9 平台、telegram 已实现', () => {
   assert.equal(getChannelMeta('wecom').implemented, true)
   assert.equal(getChannelMeta('weixin').implemented, true)
   assert.equal(getChannelMeta('qq').implemented, true)
-  assert.equal(getChannelMeta('discord').implemented, false)
+  assert.equal(getChannelMeta('discord').implemented, true)
+  assert.equal(getChannelMeta('slack').implemented, true)
 })
 
 await test('apply()：Host 装配不抛错、注册 /im 路由、可干净卸载', async () => {

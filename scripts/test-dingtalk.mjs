@@ -4,6 +4,9 @@
 // 不读真实凭据、不建真实 WebSocket、不访问 dingtalk.com。
 // 运行：node --test scripts/test-dingtalk.mjs
 import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
@@ -82,6 +85,7 @@ function createHarness (overrides = {}) {
     webhookPosts: [],
     activeSends: [],
     cards: [],
+    uploads: [],
   }
   const state = {
     connected: true,
@@ -93,6 +97,7 @@ function createHarness (overrides = {}) {
     cardCreate: {},
     cardDeliver: {},
     active: { processQueryKey: 'pq_test' },
+    upload: { errcode: 0, errmsg: 'ok', media_id: 'media_id_test' },
     emotion: { success: true },
     ...overrides,
   }
@@ -106,6 +111,19 @@ function createHarness (overrides = {}) {
     }
     calls.requests.push(record)
     if (href === `${API}/v1.0/oauth2/accessToken`) return reply(state.token)
+    if (href.startsWith('https://oapi.dingtalk.com/media/upload')) {
+      // 趁临时文件还在，立刻把 multipart 里的 media 读出来（sendFile 返回后文件已被清理）
+      const record = { url: href, headers: init.headers || {}, body: init.body }
+      if (init.body instanceof FormData) {
+        const media = init.body.get('media')
+        if (media && typeof media.arrayBuffer === 'function') {
+          record.mediaName = media.name
+          record.mediaBytes = new Uint8Array(await media.arrayBuffer())
+        }
+      }
+      calls.uploads.push(record)
+      return reply(state.upload)
+    }
     if (href === `${API}/v1.0/robot/messageFiles/download`) return reply(state.download)
     if (href === DOWNLOAD_URL) {
       const bytes = typeof state.mediaBytes === 'function' ? state.mediaBytes() : state.mediaBytes
@@ -189,6 +207,7 @@ function makeChannel (harness, options = {}) {
     label: options.label === undefined ? '测试钉钉' : options.label,
     config: { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, ...(options.config || {}) },
     log: options.log,
+    tmpDir: options.tmpDir,
     sdk: harness.sdk,
     fetchImpl: harness.fetchImpl,
   })
@@ -756,6 +775,198 @@ test('安全：clientSecret / access token / sessionWebhook 不出现在日志�
     assert.ok(!webhookAdapter.status().includes('TEST-WEBHOOK-TOKEN'))
   } finally {
     await webhookAdapter.stop()
+  }
+})
+
+// ---------------------------------------------------------------- 出站文件
+
+function tempBase () {
+  return mkdtempSync(join(tmpdir(), 'dsh-dingtalk-test-'))
+}
+
+test('sendFile：写临时文件(0600) → media/upload 换 media_id → 主动发送 sampleFile；用完清理', async () => {
+  const base = tempBase()
+  const h = createHarness()
+  const adapter = makeChannel(h, { tmpDir: base })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    h.emitRobot(groupPayload())
+    await waitFor(() => seen.length === 1, '会话目标')
+
+    await adapter.sendFile('cid_group_001', { name: '../../etc/report.pdf', data: FILE_BYTES })
+
+    // 1) 上传：multipart media 字段，文件名已 basename 化
+    assert.equal(h.calls.uploads.length, 1)
+    const upload = h.calls.uploads[0]
+    assert.match(upload.url, /^https:\/\/oapi\.dingtalk\.com\/media\/upload\?access_token=/)
+    assert.match(upload.url, /type=file/)
+    assert.ok(upload.body instanceof FormData)
+    assert.equal(upload.mediaName, 'report.pdf')
+    assert.deepEqual([...upload.mediaBytes], [...FILE_BYTES])
+
+    // 2) 发送：sampleFile + msgParam(mediaId/fileName/fileType)
+    const sent = h.calls.activeSends.at(-1)
+    assert.equal(sent.url, `${API}/v1.0/robot/groupMessages/send`)
+    assert.equal(sent.body.robotCode, CLIENT_ID)
+    assert.equal(sent.body.msgKey, 'sampleFile')
+    assert.equal(sent.body.openConversationId, 'cid_group_001')
+    assert.deepEqual(JSON.parse(sent.body.msgParam), {
+      mediaId: 'media_id_test',
+      fileName: 'report.pdf',
+      fileType: 'pdf',
+    })
+    assert.equal(sent.headers['x-acs-dingtalk-access-token'], ACCESS_TOKEN)
+
+    // 3) 临时目录清理干净
+    assert.deepEqual(readdirSync(base), [])
+  } finally {
+    await adapter.stop()
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：私聊走 oToMessages/batchSend，无扩展名文件 fileType 为空串', async () => {
+  const base = tempBase()
+  const h = createHarness()
+  const adapter = makeChannel(h, { tmpDir: base })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    h.emitRobot(dmPayload())
+    await waitFor(() => seen.length === 1, '私聊会话目标')
+    await adapter.sendFile('staff_001', { name: 'README', data: new Uint8Array([1, 2, 3]) })
+    const sent = h.calls.activeSends.at(-1)
+    assert.equal(sent.url, `${API}/v1.0/robot/oToMessages/batchSend`)
+    assert.deepEqual(sent.body.userIds, ['staff_001'])
+    assert.equal(JSON.parse(sent.body.msgParam).fileName, 'README')
+    assert.equal(JSON.parse(sent.body.msgParam).fileType, '')
+    assert.deepEqual(readdirSync(base), [])
+  } finally {
+    await adapter.stop()
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：超过 20MB / 空文件 / 无会话目标都在本地拒绝且不发请求', async () => {
+  const base = tempBase()
+  const h = createHarness()
+  const adapter = makeChannel(h, { tmpDir: base })
+  try {
+    await adapter.start()
+    await assert.rejects(adapter.sendFile('staff_001', { name: 'big.bin', data: new Uint8Array(MAX_INPUT_FILES_BYTES + 1) }), /20 MB/)
+    await assert.rejects(adapter.sendFile('staff_001', { name: 'empty.bin', data: new Uint8Array(0) }), /文件内容为空/)
+    await assert.rejects(adapter.sendFile('', { name: 'a.bin', data: new Uint8Array([1]) }), /chatId 为空/)
+    await assert.rejects(adapter.sendFile('staff_001', { name: 'a.bin', data: new Uint8Array([1]) }), /没有可用的会话目标/)
+    assert.equal(h.calls.uploads.length, 0)
+    assert.deepEqual(readdirSync(base), [])
+  } finally {
+    await adapter.stop()
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('sendFile 错误分类：上传/发送的 400/403/429 → DeliveryRejected，5xx/网络 → 送达未知，临时文件都清理', async () => {
+  const base = tempBase()
+  const h = createHarness()
+  const adapter = makeChannel(h, { tmpDir: base })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    h.emitRobot(groupPayload())
+    await waitFor(() => seen.length === 1, '会话目标')
+    const file = { name: 'a.txt', data: new Uint8Array([1, 2, 3]) }
+
+    // 上传业务拒绝（errcode != 0）
+    h.state.upload = { errcode: 40035, errmsg: 'invalid media' }
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 上传 HTTP 429 + Retry-After
+    h.state.upload = response({ errcode: 130101, errmsg: 'too many' }, 429, { 'retry-after': '2' })
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      assert.equal(error.retryAfterMs, 2000)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 上传 5xx → 送达未知
+    h.state.upload = response({ errcode: 500, errmsg: 'internal' }, 500)
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.equal(error instanceof DeliveryRejected, false)
+      assert.match(error.message, /送达未知/)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 上传网络错误：错误文本带 secret/token，必须脱敏
+    h.state.upload = () => { throw new Error(`fetch failed ${CLIENT_SECRET} ${ACCESS_TOKEN}`) }
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.equal(error instanceof DeliveryRejected, false)
+      assert.ok(!error.message.includes(CLIENT_SECRET))
+      assert.ok(!error.message.includes(ACCESS_TOKEN))
+      const causeText = error.cause instanceof Error ? error.cause.message : ''
+      assert.ok(!causeText.includes(CLIENT_SECRET) && !causeText.includes(ACCESS_TOKEN))
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 上传成功、发送 403 → DeliveryRejected
+    h.state.upload = { errcode: 0, media_id: 'media_id_test' }
+    h.state.active = response({ code: 'Forbidden', message: 'no permission' }, 403)
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 发送 429 → DeliveryRejected + retryAfterMs
+    h.state.active = response({ code: 'Throttling', message: 'too many' }, 429, { 'retry-after': '3' })
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.ok(error instanceof DeliveryRejected)
+      assert.equal(error.retryAfterMs, 3000)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+
+    // 发送 5xx → 送达未知
+    h.state.active = response({ code: 'InternalError', message: 'oops' }, 500)
+    await assert.rejects(adapter.sendFile('cid_group_001', file), (error) => {
+      assert.equal(error instanceof DeliveryRejected, false)
+      return true
+    })
+    assert.deepEqual(readdirSync(base), [])
+  } finally {
+    await adapter.stop()
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('sendFile：signal 已取消时本地直接失败，不发请求且清理临时文件', async () => {
+  const base = tempBase()
+  const h = createHarness()
+  const adapter = makeChannel(h, { tmpDir: base })
+  const seen = []
+  adapter.setMessageHandler((msg) => seen.push(msg))
+  try {
+    await adapter.start()
+    h.emitRobot(groupPayload())
+    await waitFor(() => seen.length === 1, '会话目标')
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(adapter.sendFile('cid_group_001', { name: 'a.txt', data: new Uint8Array([1]) }, controller.signal), /已取消/)
+    assert.equal(h.calls.uploads.length, 0)
+    assert.deepEqual(readdirSync(base), [])
+  } finally {
+    await adapter.stop()
+    rmSync(base, { recursive: true, force: true })
   }
 })
 
