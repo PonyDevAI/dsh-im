@@ -173,7 +173,8 @@ $DSH_HOME/im/
 | M2（0.3.0） | 文件收发、`/export`、`/rename /fork /mute /unmute /unbind /history`、限流与配额、补发绑定校验 | ✅ 已发布 |
 | M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 已发布 |
 | M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ 已发布 |
-| M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ 本版 |
+| M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ |
+| M6（0.6.1–0.7.1） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉） | ✅ **当前版本** |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 
