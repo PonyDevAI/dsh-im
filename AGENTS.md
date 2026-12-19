@@ -8,7 +8,7 @@ DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH——在�
 
 **能力边界**：只做出站长连接（HTTP 长轮询 / WebSocket），不需要公网 webhook、不做多租户、不做插件自更新、不做逆向个人号协议。0.6（M5）已实现 9 个平台（Telegram、飞书/Lark、钉钉、企业微信、微信 iLink、QQ、Discord、Slack）+ 扫码绑定（5 平台）+ 文字/图片/文件双向、按钮回调、会话命令、限流、飞书/Slack 渲染增强——渠道覆盖与 im-connect 对齐。IM 只是入口，工具审批 / 权限预设 / 沙箱仍由 DSH 宿主决定，IM 不能绕过。
 
-关键标识（改动前先确认一致）：包名 `@ponydev/dsh-im`，插件 id `im`，路由前缀 `/im`，状态目录 `$DSH_HOME/im`，i18n NS `dsh-im`，engines.dsh `>=0.2.0-rc.2 <0.4.0-0`。
+关键标识（改动前先确认一致）：包名 `@ponydev/dsh-im`，插件 id `im`，路由前缀 `/im`，状态目录 `$DSH_HOME/im`，i18n NS `dsh-im`，engines.dsh `>=0.2.1-rc.2 <0.4.0-0`。
 
 ## 1. 目录与职责
 
@@ -96,7 +96,7 @@ npm pack --dry-run         # 发布内容检查
 - **发布只由 `v*` tag 触发**（`.github/workflows/release.yml`），禁止手动 `npm publish`；
 - 每个版本必须更新 `CHANGELOG.md`（`## <semver> — <YYYY-MM-DD>`），GitHub Release 正文从它抽取（`scripts/release-notes.mjs`），缺失时发布失败；
 - npm Trusted Publishing（OIDC）：`PonyDevAI/dsh-im` + workflow `release.yml`，**不使用** `NPM_TOKEN`；
-- 版本门：只声明 `engines.dsh`（`>=0.2.0-rc.2 <0.4.0-0`），不撒 `@deepseek-ai/dsh-*` peerDependencies；宿主大版本升级前先核对事件 / 服务依赖表。
+- 版本门：只声明 `engines.dsh`（`>=0.2.1-rc.2 <0.4.0-0`），不撒 `@deepseek-ai/dsh-*` peerDependencies；宿主大版本升级前先核对事件 / 服务依赖表。
 
 ## 8. 提交规范
 
