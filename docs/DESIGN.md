@@ -4,7 +4,7 @@
 
 
 > 目标：把飞书 / Lark、Telegram 等聊天软件接到本机 DeepSeek Harness（DSH），让你在手机上给 agent 下任务、收回复、处理工具审批、回答交互问题、收发文件。
-> 参考实现：`@michengai/dsh-im-connect@1.0.9`（社区插件，Apache-2.0）。本文只写设计与取舍，**未开始写代码**。
+> 参考实现：`@michengai/dsh-im-connect@1.0.67`（2026-12-18，社区插件，Apache-2.0；0.7.x 设计初稿基于 1.0.9）。本文只写设计与取舍；2026-12-21 起按 1.0.67 的变更补齐 P0 项。
 > 证据：im-connect 源码与 DSH `0.2.1-rc.2` 安装态均为只读逆向，笔记在 [research/core-engine.md](research/core-engine.md)、[research/channels.md](research/channels.md)、[research/ui-host-api.md](research/ui-host-api.md)；宿主扩展面（槽位/服务/事件签名）速查见 [architecture-surfaces.md](architecture-surfaces.md)。文中 `src/...:行号` 均指 im-connect 源码。
 > 环境：macOS，`dsh web` profile（`~/.dsh/profiles/web`），本机监听 `127.0.0.1:3080`。
 

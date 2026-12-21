@@ -1,6 +1,6 @@
 # dsh-im-connect 渠道层逆向笔记（只读证据）
 
-> 证据来源：`~/.dsh/profiles/web/node_modules/@michengai/dsh-im-connect`（v1.0.9）。
+> 证据来源：`~/.dsh/profiles/web/node_modules/@michengai/dsh-im-connect`（v1.0.9；2026-12-21 起参考已升级到 1.0.67，本笔记仍是 1.0.9 时点）。
 > 全文引用的 `src/...` 均相对该包根目录，行号用 `grep -n` 实测；未读到的内容不写。
 > 本次未联网、未修改任何仓库、未读取任何真实凭据值（仅记字段名）。
 

@@ -121,7 +121,7 @@ dsh plugin --profile web add link:/path/to/dsh-im
 
 - **管理面认证**：`/im` 下所有请求先过宿主 `ctx.connection.admit`（Host / Origin + 登录态），未认证 401/403；写请求还要求 `x-dsh-im-client: 1`，请求体上限 1 MiB、只收 JSON，防跨站调用。
 - **私聊准入**：默认 `privateAccess: 'approved'`——只有白名单用户能驱动 agent；未批准的人只进「待批准私聊」，不进 agent、不落会话历史。改成允许所有私聊用户需手动打开，UI 有风险提示。
-- **群聊**：消息必须真的叫到 bot（@ 或回复 bot 消息）才处理；漏 @ 的消息直接忽略、不回复。
+- **群聊准入**：账号级 `groupAccess` —— `all`（默认，@ 到 bot 即可）/ `approved`（仅白名单用户 @ 才响应）/ `disabled`（不响应任何群消息）；未 @ 的消息始终忽略。三个值在「设置 → IM 频道」的账号设置与默认值里可切换。
 - **审批与提问**：工具审批 / 交互提问在本会话里由 IM 接管，但**只接受任务发起者的答复**；群里其他人回复无效。审批 5 分钟不回按取消处理；旧提示的一次性 token 不能批新审批。
 - **三种权限互相独立**：准入（谁能用）/ 命令权限（哪种聊天能用 `/` 命令）/ 工具审批（单次工具调用是否放行，由 DSH 宿主决定）。IM 是入口，不是权限放大器。
 - **凭据**：优先宿主 `ctx.credentials`（key 形如 `dsh-im/<accountId>/<field>`）；宿主没有该服务时退到 `$DSH_HOME/im/secrets.json`（0600，仅当前用户）。`accounts.json` 只存 `<field>Ref`，接口回包只给字段名，日志统一脱敏。
@@ -174,7 +174,8 @@ $DSH_HOME/im/
 | M3（0.4.0） | 钉钉、企业微信、微信 iLink、QQ + 扫码绑定（飞书/Lark/钉钉/企微/微信；微信仅扫码） | ✅ 已发布 |
 | M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ 已发布 |
 | M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ |
-| M6（0.6.1–0.7.1） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉） | ✅ **当前版本** |
+| M6（0.6.1–0.7.3） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉）+ DSH 0.3 路由鉴权兼容（0.7.2/0.7.3） | ✅ 已发布 |
+| M7（0.8.0） | 对齐 im-connect 1.0.67 的 P0：群聊准入 groupAccess、限时提问 holdTimeout、归档会话提示、`/sessions` 过滤附属会话、微信单条 4000、max-tokens 提示、设置导航图标原生槽位 | ✅ **当前版本** |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 

@@ -255,7 +255,7 @@ test('契约：字段齐全、初始未启动；缺 botToken 创建即失败', (
     assert.equal(adapter.id, 'weixin_test0001')
     assert.equal(adapter.platform, 'weixin')
     assert.equal(adapter.label, '测试微信')
-    assert.equal(adapter.maxMessageLength, 1200)
+    assert.equal(adapter.maxMessageLength, 4000)
     assert.equal(adapter.skipInterimText, true)
     assert.equal(adapter.status(), '未启动')
     assert.equal(adapter.canDeliverDeferred(), false)

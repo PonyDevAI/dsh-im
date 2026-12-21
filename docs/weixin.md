@@ -16,7 +16,7 @@
 | 会话语义 | iLink 只有单聊：入站恒为 `{ kind:'dm', addressed:true }`，`chatId = userId = from_user_id`；没有群聊 @ 规则 |
 | 图片入站 | CDN 下载 → AES-128-ECB 解密 → `normalizeImageMedia()`（PNG/JPEG/GIF/WebP 魔数校验、≤10 MB、单条最多 4 张）→ `media[{ kind:'image', data, mediaType }]` |
 | 文件入站 | `file_item` → 解密 → `media[{ kind:'file', data, name, mediaType }]`，≤20 MB；语音（无转写）/ 视频也归为 `kind:'file'`（`voice.silk` / `video.mp4`） |
-| 出站文本 | 纯文本 `POST /ilink/bot/sendmessage`，带该用户最近一条消息的 `context_token`；上限 1200 字符由引擎分片 |
+| 出站文本 | 纯文本 `POST /ilink/bot/sendmessage`，带该用户最近一条消息的 `context_token`；上限 4000 字符（对齐微信官方标准，1.0.57 上游同步）由引擎分片 |
 | 文件出站 | `sendFile(chatId, { name, data }, signal)`：临时文件（0600、finally 必删）→ `getuploadurl` → CDN AES-128-ECB 上传 → `sendmessage` 媒体 item；≤20MB，按扩展名路由 image / video / file |
 | 状态反馈 | `sendAction('typing')`：`getconfig` 取 `typing_ticket`（**缓存 5 分钟**）→ `sendtyping`；`typingIntervalMs = 5000` |
 | 诊断 | `probe()` 只读：`credentials` / `config`（网关地址）/ `login`（`ticket-invalid` 等稳定原因码）三项，不建轮询、不发消息 |
@@ -86,7 +86,7 @@
 
 ## 发送与错误语义
 
-`send(chatId, text)` → `sendmessage`（`item_list[{ type:1, text_item:{ text } }]`）。引擎已按 `maxMessageLength = 1200` 分片，适配器不再二次切分；空正文 / 空 chatId 在本地抛错、不发请求。
+`send(chatId, text)` → `sendmessage`（`item_list[{ type:1, text_item:{ text } }]`）。引擎已按 `maxMessageLength = 4000` 分片，适配器不再二次切分；空正文 / 空 chatId 在本地抛错、不发请求。
 
 | 平台返回 | 适配器抛 | 引擎语义 |
 |---|---|---|

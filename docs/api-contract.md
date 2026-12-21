@@ -28,6 +28,7 @@ type AccountView = {
   permission: string
   commandPermissions: { dm: { enabled: boolean }, group: { enabled: boolean } }
   privateAccess: 'approved' | 'all'
+  groupAccess: 'all' | 'approved' | 'disabled'
   sendMode: 'queue' | 'steer'
   lastError?: string
   lastCheckedAt?: string
@@ -95,6 +96,7 @@ type Settings = {
   agentPreset?: string
   commandPermissions?: { dm?: { enabled: boolean }, group?: { enabled: boolean } }
   privateAccess?: 'approved' | 'all'
+  groupAccess?: 'all' | 'approved' | 'disabled'
   sendMode?: 'queue' | 'steer'
 }
 

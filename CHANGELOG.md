@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 — 2026-12-21
+
+### 新增
+- **群聊准入**（`groupAccess`，账号级 + 默认值）：`all`（默认，@ 机器人即可）/ `approved`（仅已批准用户）/ `disabled`（不响应群聊）。设置页、添加账号弹窗与 Host 契约同步；老账号缺省为 `all`，行为不变。
+- 设置导航图标改用 DSH 0.3 原生 `settings.section.icon` 槽位（旧宿主没有该槽位时自动退回宿主默认图标）。
+
+### 修复
+- **限时提问的倒计时**：带 `timeout.id` 的交互提问成功送达 IM 后调用宿主 `userQuestions.holdTimeout(agent, id)` 暂缓超时；宿主超时/取消时在原聊天里给出「该问题已超时/已取消，无需回复」的明确提示。
+- **已归档 / 被回退替代的会话**：消息/媒体不再提交到只会得到 blocked 回合的会话，先给出可操作提示（`/sessions` 换会话、`/new` 或网页恢复）；判据是 `workspaceRegistry.archivedSessionIds`。
+- **`/sessions` 与 `/session <ID>` 过滤附属会话**：排除 `origin` 为 `subagent` / `side` 的子代理与侧支会话，保留无 origin 与 `rewind`（替代原会话的顶层会话）。
+- **微信单条出站上限 1200 → 4000 字符**（对齐微信官方标准，同上游 1.0.57）。
+- **输出达到 token 上限**（`turn/end` 的 `reason.kind === 'max-tokens'`）时给用户一句明确提示：已返回内容保留，可发「继续」接续。
+
+### 文档
+- 参考基线从 `@michengai/dsh-im-connect@1.0.9` 更新到 **1.0.67**（DESIGN.md、research 说明）；README 安全边界补 groupAccess；api-contract 补 `groupAccess` 字段；README Roadmap 补 M7。
+- 标注：0.7.x 设计初稿基于 1.0.9，1.0.10–1.0.67 的 P1 平台体验改进（只投递最终回复、分段回复、空闲自动新会话、飞书图片消息/卡片 2.0、Telegram 代理与进度占位等）仍在 roadmap 上，未在本版本实现。
+
 格式：每个版本一个 `## <semver> — <YYYY-MM-DD>` 标题；GitHub Release 正文由 `scripts/release-notes.mjs` 从当前版本条目自动抽取，不手写。分类固定用：新增 / 变更 / 修复 / 移除 / 安全 / 已知限制（无内容的分类省略）。
 
 ## 0.7.3 — 2026-12-20

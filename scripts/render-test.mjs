@@ -259,8 +259,8 @@ check('已移除 DOM 设置导航（无 openSettings 注入）', !/openSettings/
 
 // ---------------------------------------------------------------- 槽位注册
 const slotNames = registeredSlots.map((entry) => entry.options && entry.options.name)
-const expectedSlots = ['settings.section', 'main', 'sidebar.panellist', 'sidebar.session.row.leading']
-check('只注册 4 个槽', registeredSlots.length === 4 && expectedSlots.every((name) => slotNames.indexOf(name) >= 0) &&
+const expectedSlots = ['settings.section', 'settings.section.icon', 'main', 'sidebar.panellist', 'sidebar.session.row.leading']
+check('只注册 5 个槽', registeredSlots.length === 5 && expectedSlots.every((name) => slotNames.indexOf(name) >= 0) &&
   slotNames.every((name) => expectedSlots.indexOf(name) >= 0), JSON.stringify(slotNames))
 
 function slotOf(name) {
@@ -280,7 +280,7 @@ check('sidebar.panellist id/order', Boolean(panelSlot) && panelSlot.options.id =
   JSON.stringify(panelSlot && { id: panelSlot.options.id, order: panelSlot.options.order }))
 check('sidebar.session.row.leading id/order', Boolean(rowSlot) && rowSlot.options.id === 'im-badge' &&
   rowSlot.options.order === 10, JSON.stringify(rowSlot && { id: rowSlot.options.id, order: rowSlot.options.order }))
-check('4 个槽都带 locale: dsh-im', registeredSlots.every((entry) => entry.options.locale === 'dsh-im'))
+check('5 个槽都带 locale: dsh-im', registeredSlots.every((entry) => entry.options.locale === 'dsh-im'))
 
 // ---------------------------------------------------------------- i18n
 const dict = dictionaries['dsh-im']
@@ -777,10 +777,10 @@ if (testApi) {
 
   // 添加账号设置区：六个 catalog 下拉（无 SegmentedTabs/文本输入）
   const bindSource2 = source.slice(source.indexOf('function BindSettingsBlock'), source.indexOf('function AddAccountModal'))
-  check('设置区 6 个 Select 且来自 catalog', (bindSource2.match(/h\(NativeSelect,/g) || []).length === 6 &&
+  check('设置区 7 个 Select 且来自 catalog', (bindSource2.match(/h\(NativeSelect,/g) || []).length === 7 &&
     bindSource2.indexOf('catalogWorkspaceOptions') >= 0 && bindSource2.indexOf('catalogModelOptions') >= 0 &&
     bindSource2.indexOf('catalogPermissionOptions') >= 0 && bindSource2.indexOf('catalogAgentPresetOptions') >= 0 &&
-    bindSource2.indexOf('optionsForPrivateAccess') >= 0 && bindSource2.indexOf('optionsForSendMode') >= 0,
+    bindSource2.indexOf('optionsForPrivateAccess') >= 0 && bindSource2.indexOf('optionsForGroupAccess') >= 0 && bindSource2.indexOf('optionsForSendMode') >= 0,
   String((bindSource2.match(/h\(NativeSelect,/g) || []).length))
   check('设置区不再使用 SegmentedTabs / 文本输入', bindSource2.indexOf('SegmentedTabs') === -1 &&
     bindSource2.indexOf('TextField') === -1)

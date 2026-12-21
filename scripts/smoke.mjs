@@ -79,6 +79,15 @@ await test('准入：群聊未被 @ 忽略', () => {
   assert.equal(decideAccess({ kind: 'dm' }).action, 'continue')
 })
 
+await test('准入：群聊账号级 groupAccess（all / approved / disabled）', () => {
+  assert.equal(decideAccess({ kind: 'group', addressed: true, groupAccess: 'all', userAllowed: false }).action, 'continue')
+  assert.equal(decideAccess({ kind: 'group', addressed: true, groupAccess: 'approved', userAllowed: false }).action, 'ignore')
+  assert.equal(decideAccess({ kind: 'group', addressed: true, groupAccess: 'approved', userAllowed: true }).action, 'continue')
+  assert.equal(decideAccess({ kind: 'group', addressed: true, groupAccess: 'disabled', userAllowed: true }).action, 'ignore')
+  assert.equal(decideAccess({ kind: 'dm', addressed: true, groupAccess: 'disabled', userAllowed: true }).action, 'continue')
+  assert.equal(decideAccess({ kind: 'group', addressed: false, groupAccess: 'all', userAllowed: true }).action, 'ignore')
+})
+
 await test('准入：私聊 approved/all/渠道白名单三态', () => {
   assert.equal(decidePrivateAccess({ userId: 'u1', privateAccess: 'approved', allowed: [] }), 'pending')
   assert.equal(decidePrivateAccess({ userId: 'u1', privateAccess: 'approved', allowed: ['u1'] }), 'allow')
@@ -163,6 +172,12 @@ await test('AccountsStore：账号创建/稳定 id/白名单/待批准', () => {
   assert.equal(normalized.privateAccess, 'all')
   assert.equal(normalized.commandPermissions.dm.enabled, false)
   assert.equal(normalizeSettings({ sendMode: 'whatever' }).sendMode, 'queue')
+  assert.equal(normalizeSettings({ privateAccess: 'all', groupAccess: 'approved' }).groupAccess, 'approved')
+  assert.equal(normalizeSettings({ groupAccess: 'disabled' }).groupAccess, 'disabled')
+  assert.equal(normalizeSettings({ groupAccess: 'bogus' }).groupAccess, 'all')
+  assert.equal(normalizeSettings({}).groupAccess, 'all')
+  store.update(created.account.id, { settings: { groupAccess: 'approved' } })
+  assert.equal(store.view(store.get(created.account.id)).groupAccess, 'approved')
 })
 
 await test('凭据桥：宿主无 credentials 时落 0600 文件并可读回', async () => {
