@@ -29,6 +29,11 @@ type AccountView = {
   commandPermissions: { dm: { enabled: boolean }, group: { enabled: boolean } }
   privateAccess: 'approved' | 'all'
   groupAccess: 'all' | 'approved' | 'disabled'
+  skipInterimText: boolean
+  segmentReply: boolean
+  segmentDelayMinSecs: number
+  segmentDelayMaxSecs: number
+  sessionIdleMinutes: number
   sendMode: 'queue' | 'steer'
   lastError?: string
   lastCheckedAt?: string
@@ -97,6 +102,11 @@ type Settings = {
   commandPermissions?: { dm?: { enabled: boolean }, group?: { enabled: boolean } }
   privateAccess?: 'approved' | 'all'
   groupAccess?: 'all' | 'approved' | 'disabled'
+  skipInterimText?: boolean
+  segmentReply?: boolean
+  segmentDelayMinSecs?: number
+  segmentDelayMaxSecs?: number
+  sessionIdleMinutes?: number
   sendMode?: 'queue' | 'steer'
 }
 

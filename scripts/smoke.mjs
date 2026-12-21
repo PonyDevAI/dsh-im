@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { splitText } from '../lib/engine/delivery.js'
 import { DeliveryJournal, Deliverer } from '../lib/engine/delivery.js'
 import { decideAccess, decidePrivateAccess, canAnswerInteraction, canRunCommands } from '../lib/engine/access.js'
+import { splitSegments, randomSegmentDelay } from '../lib/engine/segments.js'
+import { assistantText, isInterimPreamble } from '../lib/engine/assistant-text.js'
 import { KeyedSerialQueue, MergeWindow } from '../lib/engine/queue.js'
 import { SessionStore, SessionRouter, createImSessionId, parseImSessionId, sessionKeyOf } from '../lib/engine/sessions.js'
 import { AccountsStore, accountIdOf, normalizeSettings } from '../lib/accounts.js'
@@ -774,3 +776,22 @@ if (failures.length) {
   process.exit(1)
 }
 console.log('[dsh-im smoke] PASSED')
+
+await test('分段回复：<<<MSG>>> 独占一行切分，代码块内不切', () => {
+  assert.deepEqual(splitSegments('第一段\n<<<MSG>>>\n第二段', '<<<MSG>>>'), ['第一段', '第二段'])
+  assert.deepEqual(splitSegments('第一段\n```\n<<<MSG>>>\n```\n尾巴', '<<<MSG>>>'), ['第一段\n```\n<<<MSG>>>\n```\n尾巴'])
+  assert.deepEqual(splitSegments('没有标记', '<<<MSG>>>'), ['没有标记'])
+  assert.deepEqual(splitSegments('   ', '<<<MSG>>>'), [])
+  const d = randomSegmentDelay(1000, 2000, () => 0)
+  assert.ok(d >= 1000 && d <= 2000)
+})
+
+await test('只发送最终回复：带工具调用的过渡叙述被抑制，最终答复保留', () => {
+  assert.equal(assistantText([{ type: 'text', text: '正在检查配置…' }, { type: 'tool-call' }], true), undefined)
+  assert.equal(assistantText([{ type: 'text', text: '已重启服务' }, { type: 'tool-call' }], true), '已重启服务')
+  assert.equal(assistantText([{ type: 'text', text: '已重启服务' }], false), '已重启服务')
+  assert.equal(assistantText([{ type: 'text', text: 'NO_REPLY' }], true), '')
+  assert.equal(isInterimPreamble('准备执行下一步'), true)
+  assert.equal(isInterimPreamble('文件已修改完成'), false)
+})
+

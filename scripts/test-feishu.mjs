@@ -69,6 +69,7 @@ function createHarness (overrides = {}) {
     resources: [],
     reactions: [],
     files: [],
+    images: [],
     clientParams: [],
     wsParams: [],
     dispatcherParams: null,
@@ -84,6 +85,7 @@ function createHarness (overrides = {}) {
     resource: async () => resourceOf([PNG_BYTES]),
     reaction: async () => ({ code: 0, msg: 'ok', data: { reaction_id: 'reaction_1' } }),
     file: async () => ({ file_key: 'file_key_uploaded' }),
+    image: async () => ({ image_key: 'image_key_uploaded' }),
     wsConnectionState: 'connected',
     ...overrides,
   }
@@ -98,6 +100,7 @@ function createHarness (overrides = {}) {
     messageResource: { get: (payload) => { calls.resources.push(payload); return state.resource(payload) } },
     messageReaction: { create: (payload) => { calls.reactions.push(payload); return state.reaction(payload) } },
     file: { create: (payload) => { calls.files.push(payload); return state.file(payload) } },
+    image: { create: (payload) => { calls.images.push(payload); return state.image(payload) } },
   }
   class Client {
     constructor (params) { calls.clientParams.push(params) }
@@ -663,22 +666,26 @@ test('send 渲染：短纯文本仍走 text；长文 / 表格 / 代码围栏走 
     const longText = `长回复开始\n${'x'.repeat(900)}`
     await adapter.send('oc_dm', longText)
     const longCard = cardOf(sdk.__calls.messages.at(-1))
-    assert.deepEqual(longCard, { config: { wide_screen_mode: true }, elements: [{ tag: 'markdown', content: longText }] })
+    assert.equal(longCard.schema, '2.0')
+    assert.equal(longCard.body.elements[0].tag, 'markdown')
+    assert.equal(longCard.body.elements[0].content, longText)
+    assert.equal(longCard.body.elements[0].text_size, 'cus-0')
+    assert.equal(longCard.config.style.text_size['cus-0'].mobile, 'large')
     assert.equal('header' in longCard, false)
 
     // Markdown 表格：卡片（2 行连续 |...| 才算表格）
     const tableText = '| 列A | 列B |\n| --- | --- |\n| 1 | 2 |'
     await adapter.send('oc_dm', tableText)
     const tableCard = cardOf(sdk.__calls.messages.at(-1))
-    assert.equal(tableCard.elements[0].tag, 'markdown')
-    assert.equal(tableCard.elements[0].content, tableText)
+    assert.equal(tableCard.body.elements[0].tag, 'markdown')
+    assert.equal(tableCard.body.elements[0].content, tableText)
 
     // 代码围栏：卡片
     const codeText = '示例：\n```js\nconsole.log(1)\n```'
     await adapter.send('oc_dm', codeText)
     const codeCard = cardOf(sdk.__calls.messages.at(-1))
-    assert.equal(codeCard.elements[0].tag, 'markdown')
-    assert.equal(codeCard.elements[0].content, codeText)
+    assert.equal(codeCard.body.elements[0].tag, 'markdown')
+    assert.equal(codeCard.body.elements[0].content, codeText)
   } finally {
     await adapter.stop()
   }
@@ -695,14 +702,14 @@ test('send 渲染：表格超过 5 个时拆成多条卡片，逐条发送且不
     assert.equal(sdk.__calls.messages.length, 2)
     const first = cardOf(sdk.__calls.messages[0])
     const second = cardOf(sdk.__calls.messages[1])
-    assert.equal(first.elements[0].tag, 'markdown')
-    assert.equal(second.elements[0].tag, 'markdown')
-    assert.match(first.elements[0].content, /v5/)
-    assert.equal(first.elements[0].content.includes('v6'), false)
-    assert.match(second.elements[0].content, /v6/)
-    assert.equal(second.elements[0].content.includes('v1'), false)
+    assert.equal(first.body.elements[0].tag, 'markdown')
+    assert.equal(second.body.elements[0].tag, 'markdown')
+    assert.match(first.body.elements[0].content, /v5/)
+    assert.equal(first.body.elements[0].content.includes('v6'), false)
+    assert.match(second.body.elements[0].content, /v6/)
+    assert.equal(second.body.elements[0].content.includes('v1'), false)
     // 不切断表格：每段都是完整的 3 行表格行数
-    assert.equal(first.elements[0].content.split('\n').filter((line) => line.startsWith('|')).length, 15)
+    assert.equal(first.body.elements[0].content.split('\n').filter((line) => line.startsWith('|')).length, 15)
   } finally {
     await adapter.stop()
   }
@@ -716,7 +723,7 @@ test('send 渲染：超长正文按 20000 字符拆卡，内容不丢', async ()
     const text = 'a'.repeat(21_000)
     await adapter.send('oc_dm', text)
     assert.equal(sdk.__calls.messages.length, 2)
-    const [first, second] = sdk.__calls.messages.map((payload) => cardOf(payload).elements[0].content)
+    const [first, second] = sdk.__calls.messages.map((payload) => cardOf(payload).body.elements[0].content)
     assert.equal(first.length, 20_000)
     assert.equal(second.length, 1_000)
     assert.equal(first + second, text)
@@ -817,6 +824,33 @@ test('sendFile：先 im.file.create 上传，再发 msg_type=file；文件名脱
     await assert.rejects(adapter.sendFile('oc_dm_1', { name: 'a.txt', data: fileBytes }, controller.signal))
     assert.equal(sdk.__calls.files.length, files)
     assert.equal(sdk.__calls.messages.length, messages)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('sendFile 图片：先 im.image.create 上传再发 msg_type=image；失败回落文件消息', async () => {
+  const sdk = createHarness()
+  const adapter = makeChannel(sdk)
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  try {
+    await adapter.start()
+    await adapter.sendFile('oc_dm_1', { name: 'photo.PNG', data: png })
+    assert.equal(sdk.__calls.images.length, 1)
+    assert.equal(sdk.__calls.images[0].data.image_type, 'message')
+    assert.equal(sdk.__calls.files.length, 0)
+    const sent = sdk.__calls.messages[0]
+    assert.equal(sent.data.msg_type, 'image')
+    assert.equal(sent.data.content, JSON.stringify({ image_key: 'image_key_uploaded' }))
+
+    // 图片上传被拒（invalid image）：回落为文件消息，仍发出
+    const sdk2 = createHarness({ image: async () => ({ code: 234001, msg: 'invalid image' }) })
+    const adapter2 = makeChannel(sdk2)
+    await adapter2.start()
+    await adapter2.sendFile('oc_dm_1', { name: 'broken.png', data: png })
+    assert.equal(sdk2.__calls.files.length, 1)
+    assert.equal(sdk2.__calls.messages[0].data.msg_type, 'file')
+    await adapter2.stop()
   } finally {
     await adapter.stop()
   }

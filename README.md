@@ -162,7 +162,18 @@ $DSH_HOME/im/
         dailyInjectCap: 300     # 每账号每日注入 agent 上限
 ```
 
-模型 / 工作区 / 权限 / 私聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 频道 里按账号配置；Host 是唯一真相源。
+模型 / 工作区 / 权限 / 私聊准入 / 群聊准入 / 命令权限 / 发送方式（排队或插话 steer）都在 设置 → IM 频道 里按账号配置；Host 是唯一真相源。
+
+### 行为选项（账号级）
+
+| 选项 | 字段 | 说明 |
+|---|---|---|
+| 只发送最终回复 | `skipInterimText` | 带工具调用的消息若只是过渡叙述（「正在检查…」「准备执行…」）不发送；含数据/结论的文字仍保留。默认关 |
+| 分段回复 | `segmentReply` + `segmentDelayMinSecs` / `segmentDelayMaxSecs` | 助手用独占一行的 `<<<MSG>>>` 分隔时，拆成多条短消息逐条发送（间隔随机，默认 1–2 秒）；代码块里的标记不算。默认关 |
+| 空闲后新会话 | `sessionIdleMinutes` | >0 时，超过该分钟数没有往来消息，下次来消息自动开新会话（旧会话保留，`/sessions` 可接回）。0 = 关 |
+| 群聊准入 | `groupAccess` | `all` / `approved` / `disabled`（见「权限与安全边界」） |
+
+飞书 / Lark 的普通回复卡片用 Schema 2.0（`body.elements`）并按手机端大字号渲染；图片回传优先走图片消息（失败回落文件消息）。
 
 ## Roadmap
 
@@ -175,7 +186,8 @@ $DSH_HOME/im/
 | M4（0.5.0） | Discord、Slack + 钉钉 / 企微 / 微信出站文件 | ✅ 已发布 |
 | M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ |
 | M6（0.6.1–0.7.3） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉）+ DSH 0.3 路由鉴权兼容（0.7.2/0.7.3） | ✅ 已发布 |
-| M7（0.8.0） | 对齐 im-connect 1.0.67 的 P0：群聊准入 groupAccess、限时提问 holdTimeout、归档会话提示、`/sessions` 过滤附属会话、微信单条 4000、max-tokens 提示、设置导航图标原生槽位 | ✅ **当前版本** |
+| M7（0.8.0） | 对齐 im-connect 1.0.67 的 P0：群聊准入 groupAccess、限时提问 holdTimeout、归档会话提示、`/sessions` 过滤附属会话、微信单条 4000、max-tokens 提示、设置导航图标原生槽位 | ✅ 已发布 |
+| M8（0.9.0） | 对齐 1.0.67 P1 的第一批：只发送最终回复、分段回复、空闲自动新会话、飞书图片消息 + 卡片 Schema 2.0 大字号 | ✅ **当前版本** |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 — 2026-12-22
+
+### 新增（对齐 im-connect 1.0.67 的 P1 第一批）
+- **只发送最终回复**（`skipInterimText`，账号级设置，默认关）：带工具调用的消息若只是过渡叙述（`正在检查…` / `准备执行…`），不投递正文；含数据或结论的文字仍保留。同时支持 `NO_REPLY` 静默协议（单独 NO_REPLY 不回复、尾部剥离）。
+- **分段回复**（`segmentReply` + `segmentDelayMinSecs/MaxSecs`，默认 1–2 秒）：助手用独占一行的 `<<<MSG>>>` 分隔时，拆成多条短消息逐条发送；围栏代码块内的同名标记不切。默认关。
+- **空闲后新会话**（`sessionIdleMinutes`，默认 0=关）：超过该分钟数没有往来消息，下次来消息自动开新会话（旧会话保留，`/sessions` 可接回）。
+- 三个选项在 设置 → IM 频道 的账号「更多」与新账号默认设置里可改；Host 契约同步（`groupAccess` 之外补 `skipInterimText` / `segmentReply` / `segmentDelay*` / `sessionIdleMinutes`）。
+
+### 变更（飞书 / Lark）
+- 普通回复卡片改为 **Schema 2.0**（`body.elements`），新版飞书才会渲染 Markdown 表格；卡片字号手机端 `large`、桌面端 `normal`。
+- **图片回传改走 IM 图片消息**（`im.image.create` → `msg_type=image`，聊天内联预览）；上传/发送失败自动回落为文件消息，不中断交付。
+
+### 测试
+- 新增 `lib/engine/segments.js`、`lib/engine/assistant-text.js`（纯函数）+ 冒烟断言；飞书图片消息与 Schema 2.0 断言；单测 264。
+
 ## 0.8.0 — 2026-12-21
 
 ### 新增
