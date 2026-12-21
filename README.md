@@ -66,6 +66,8 @@ dsh plugin --profile web add link:/path/to/dsh-im
 | Discord | Gateway WS v10 | 手填 Bot Token | ✅ | ✅ | ✅ | 零依赖；需开 Message Content Intent；频道需 @bot，自建 thread 内免 @ |
 | Slack | Socket Mode | 手填 Bot Token + App Token | ✅ | ✅ | ✅ | 零依赖；频道被 @ 后在线程里回复；需配置 scopes 与事件订阅 |
 
+Telegram 群聊默认必须 @ 或回复 bot；若想「免 @ 直接聊」，在账号 config 里设 `mentionPolicy: always`（所有群）或 `freeChatGroups: "-1001234567890,-100222"`（指定群，逗号分隔）。企业微信私有化部署可填 `wsUrl`（WebSocket 地址，如 `wss://...`）。
+
 扫码入口：**设置 → IM 频道 → 平台卡「添加账号」→ 扫码绑定**（微信只有扫码；飞书 / Lark / 钉钉 / 企微 可扫码或手填）。二维码由 Host 本地渲染（可选依赖 `qrcode`），不经任何外部服务；凭据只在 Host 落库，接口不回传。
 
 ## 支持的消息类型
@@ -187,7 +189,8 @@ $DSH_HOME/im/
 | M5（0.6.0） | 渲染增强：飞书长回复/表格/代码卡片化、Slack 长文 Block Kit 分块 | ✅ |
 | M6（0.6.1–0.7.3） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉）+ DSH 0.3 路由鉴权兼容（0.7.2/0.7.3） | ✅ 已发布 |
 | M7（0.8.0） | 对齐 im-connect 1.0.67 的 P0：群聊准入 groupAccess、限时提问 holdTimeout、归档会话提示、`/sessions` 过滤附属会话、微信单条 4000、max-tokens 提示、设置导航图标原生槽位 | ✅ 已发布 |
-| M8（0.9.0） | 对齐 1.0.67 P1 的第一批：只发送最终回复、分段回复、空闲自动新会话、飞书图片消息 + 卡片 Schema 2.0 大字号 | ✅ **当前版本** |
+| M8（0.9.0） | 对齐 1.0.67 P1 的第一批：只发送最终回复、分段回复、空闲自动新会话、飞书图片消息 + 卡片 Schema 2.0 大字号 | ✅ 已发布 |
+| M9（0.10.0） | Telegram 群聊触发策略（mentionPolicy / freeChatGroups）与企业微信私有化部署 wsUrl | ✅ **当前版本** |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 

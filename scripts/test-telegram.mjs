@@ -167,11 +167,11 @@ function baseRoutes (updates, overrides = {}) {
   }
 }
 
-function makeChannel (router, { cursorDir, log, token = TOKEN } = {}) {
+function makeChannel (router, { cursorDir, log, token = TOKEN, extra = {} } = {}) {
   return createTelegramChannel({
     accountId: 'telegram_test0001',
     label: '测试 TG',
-    config: { token },
+    config: { token, ...extra },
     cursorDir,
     log,
     fetchImpl: router.fetchImpl,
@@ -1570,4 +1570,33 @@ test('sendFile 参数校验：非 Uint8Array / 空内容 / 非法 chatId 都不�
   await assert.doesNotReject(adapter.sendFile('777', { name: 'a.bin', data: fileBytes(4).buffer }))
   await assert.doesNotReject(adapter.sendFile('777', { name: 'b.bin', data: Buffer.from(fileBytes(4)) }))
   assert.equal(router.method('sendDocument').length, 2)
+})
+
+test('群聊触发策略：mentionPolicy=always 与 freeChatGroups 放宽免 @', async () => {
+  const dir = tmpDir()
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates))
+  const adapter = makeChannel(router, { cursorDir: dir, extra: { mentionPolicy: 'always' } })
+  const messages = []
+  adapter.setMessageHandler((msg) => messages.push(msg))
+  try {
+    await adapter.start()
+    updates.push([{ update_id: 1, message: { message_id: 1, chat: { id: -1002, type: 'supergroup' }, from: { id: 5, first_name: 'A' }, text: '免 @ 说话' } }])
+    await waitFor(() => messages.length >= 1, 'always 策略群消息投递')
+    assert.equal(messages[0].addressed, true)
+
+    const dir2 = tmpDir()
+    const updates2 = createUpdateQueue()
+    const router2 = createFetchRouter(baseRoutes(updates2))
+    const adapter2 = makeChannel(router2, { cursorDir: dir2, extra: { freeChatGroups: '-1003, -1004' } })
+    const messages2 = []
+    adapter2.setMessageHandler((msg) => messages2.push(msg))
+    await adapter2.start()
+    updates2.push([{ update_id: 2, message: { message_id: 2, chat: { id: -1003, type: 'group' }, from: { id: 6, first_name: 'B' }, text: '这个群免 @' } }])
+    await waitFor(() => messages2.length >= 1, 'freeChatGroups 群消息投递')
+    assert.equal(messages2[0].addressed, true)
+    await adapter2.stop()
+  } finally {
+    await adapter.stop()
+  }
 })

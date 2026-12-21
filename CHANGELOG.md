@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 — 2026-12-22
+
+### 新增
+- **Telegram 群聊触发策略**（账号 config，可选）：默认仍需 @ 或回复 bot；`mentionPolicy: always` 让该账号所有群免 @；`freeChatGroups: "-100123,-100456"` 只放宽指定群（逗号分隔）。只影响「是否算在对 bot 说话」，不改变群聊准入（`groupAccess`）与审批边界。
+- **企业微信私有化部署**：账号 config 可选 `wsUrl`（WebSocket 地址，传给 SDK `WSClient({ wsUrl })`）；非 http(s)/ws(s) 地址启动时拒绝。
+- 添加账号弹窗的手动配置表单会出现这两个可选字段（在平台 `fields` 里，`optional: true`）。
+
+### 测试
+- Telegram：`mentionPolicy=always` 与 `freeChatGroups` 的免 @ addressed 断言；企业微信：wsUrl 透传与非法地址拒绝。单测 264 → 266。
+
 ## 0.9.0 — 2026-12-22
 
 ### 新增（对齐 im-connect 1.0.67 的 P1 第一批）

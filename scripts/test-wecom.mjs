@@ -1206,3 +1206,13 @@ test('sendFile：SDK 缺 uploadMedia → 明确报错；日志/错误不含 secr
     await adapter.stop()
   }
 })
+
+test('私有化部署 wsUrl：传给 WSClient；非法地址在启动时拒绝', async () => {
+  const harness = createHarness()
+  const adapter = makeAdapter(harness, { config: { botId: BOT_ID, secret: SECRET, wsUrl: 'wss://wecom-private.example/ws' } })
+  await adapter.start()
+  assert.equal(harness.clients[0].options.wsUrl, 'wss://wecom-private.example/ws')
+  await adapter.stop()
+  const bad = makeAdapter(createHarness(), { config: { botId: BOT_ID, secret: SECRET, wsUrl: 'ftp://bad' } })
+  await assert.rejects(() => bad.start(), /wsUrl/)
+})
