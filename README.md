@@ -190,7 +190,8 @@ $DSH_HOME/im/
 | M6（0.6.1–0.7.3） | UI 规范审计 + 设置页对齐 im-connect（两栏 + inspector、品牌 Logo、零依赖二维码、头部版本/GitHub/检查更新、catalog 下拉）+ DSH 0.3 路由鉴权兼容（0.7.2/0.7.3） | ✅ 已发布 |
 | M7（0.8.0） | 对齐 im-connect 1.0.67 的 P0：群聊准入 groupAccess、限时提问 holdTimeout、归档会话提示、`/sessions` 过滤附属会话、微信单条 4000、max-tokens 提示、设置导航图标原生槽位 | ✅ 已发布 |
 | M8（0.9.0） | 对齐 1.0.67 P1 的第一批：只发送最终回复、分段回复、空闲自动新会话、飞书图片消息 + 卡片 Schema 2.0 大字号 | ✅ 已发布 |
-| M9（0.10.0） | Telegram 群聊触发策略（mentionPolicy / freeChatGroups）与企业微信私有化部署 wsUrl | ✅ **当前版本** |
+| M9（0.10.0） | Telegram 群聊触发策略（mentionPolicy / freeChatGroups）与企业微信私有化部署 wsUrl | ✅ 已发布 |
+| M10（0.11.0） | Telegram 论坛话题标题随会话标题 / `/rename` 同步（`editForumTopic`）；群聊消息带发送者身份前缀 `[用户名]` | ✅ **当前版本** |
 
 永远不做：插件自更新、多租户 / SaaS、公网 webhook 入口、逆向个人号协议。
 

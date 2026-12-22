@@ -163,6 +163,7 @@ function baseRoutes (updates, overrides = {}) {
     answerCallbackQuery: async () => ok(true),
     sendChatAction: async () => ok(true),
     setMessageReaction: async () => ok(true),
+    editForumTopic: async () => ok(true),
     ...overrides,
   }
 }
@@ -1596,6 +1597,22 @@ test('群聊触发策略：mentionPolicy=always 与 freeChatGroups 放宽免 @',
     await waitFor(() => messages2.length >= 1, 'freeChatGroups 群消息投递')
     assert.equal(messages2[0].addressed, true)
     await adapter2.stop()
+  } finally {
+    await adapter.stop()
+  }
+})
+
+test('话题标题同步 setTopicTitle：论坛话题调 editForumTopic；普通群不调', async () => {
+  const dir = tmpDir()
+  const updates = createUpdateQueue()
+  const router = createFetchRouter(baseRoutes(updates))
+  const adapter = makeChannel(router, { cursorDir: dir })
+  try {
+    await adapter.start()
+    assert.equal(await adapter.setTopicTitle('-1001:7', '新  标题\n多余'), true)
+    assert.deepEqual(router.last('editForumTopic').body, { chat_id: -1001, message_thread_id: 7, name: '新 标题 多余' })
+    assert.equal(await adapter.setTopicTitle('-1001', 'x'), false)
+    assert.equal(router.method('editForumTopic').length, 1)
   } finally {
     await adapter.stop()
   }
