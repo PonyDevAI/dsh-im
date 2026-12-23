@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 — 2026-12-23
+
+### 修复（DSH 0.3 弹窗 UI）
+- **宽弹窗被原语样式覆盖**：DSH 0.3 的 Modal CSS Module 规则 `dialog { width: min(380px, 100%) }` 与我们的 `.imc-modal-wide { width: 720px }` 同为单类选择器且后注入，导致「配置 微信 / Telegram …」等添加账号弹窗实际只有 380px 宽，两列下拉被挤窄、选中项文字截断（「排队（等当前回合…」）。改为 `.imc-modal-wide.imc-modal-wide` 提权（720px，窄屏 `min(720px, 100vw - 48px)`），并加 `max-height: calc(100vh - 48px); overflow-y: auto` 作为矮视口可滚动兜底。
+- **弹窗内容溢出被裁**：`.imc-modal-content` 覆写 `padding: 12px` 与原语 content 的 `width: 100%` 叠加，内容实际宽 380+24 被 dialog `overflow: hidden` 裁切；去掉 padding 覆写，布局交回原语 header/body/footer 的 24px 内边距。
+- **添加账号设置网格**：补上「群聊准入」后 7 个下拉在 2 列网格留下孤项；现将「发送模式」与「私聊命令 / 群聊命令」开关排在同一行；对仅私聊平台（微信 `groupMention: 'none'`）在添加账号弹窗与账号 inspector 中隐藏「群聊准入」「群聊命令」。
+- render-test 141 → 143 项断言（宽弹窗提权、content 不覆写 padding、矮视口滚动、仅私聊平台隐藏群聊设置）。
+
 ## 0.11.0 — 2026-12-22
 
 ### 新增

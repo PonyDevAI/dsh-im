@@ -815,6 +815,11 @@ if (testApi) {
   check('手动 footer 取消 outline + 添加 primary', /variant: 'outline', onClick: close/.test(bindSource) &&
     /variant: 'primary', disabled: busy, onClick: submit/.test(bindSource))
   check('弹窗宽 720（wide）', /\.imc-modal-wide\{width:720px/.test(source) && bindSource.indexOf('wide: true') >= 0)
+  check('DSH 0.3 宽弹窗：双类提权 + content 不覆写 padding + 矮视口可滚动', /\.imc-modal-wide\.imc-modal-wide\{width:720px;max-width:calc\(100vw - 48px\);max-height:calc\(100vh - 48px\);overflow-y:auto\}/.test(source) &&
+    !/\.imc-modal-content\{[^}]*padding/.test(source))
+  check('仅私聊平台隐藏群聊设置（withGroups / imc-bind-cmd-full）', bindSource.indexOf('withGroups:') >= 0 &&
+    source.indexOf('const withGroups = props.withGroups !== false') >= 0 && source.indexOf("'imc-bind-cmd imc-bind-cmd-full'") >= 0 &&
+    /\.imc-bind-cmd-full\{grid-column:1\/-1\}/.test(source))
 
   // 轮询/倒计时控制器：用假定时器验证 start/poll/success/expired/cleanup/cancel/restart
   function makeFakeTimers() {
