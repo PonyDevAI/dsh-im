@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.2 — 2026-12-24
+
+### 变更
+- 插件管理页显示元数据：新增 `locale/zh.json` / `locale/en.json` 的 `meta.title`、`meta.description` 与 `icon.svg`（36×36），package.json 导出 `./locale/*.json` / `./icon` 并加入 `files`。此前插件页只显示包名，无图标与描述。标题：中文「IM 频道」/ English「IM channels」。
+
 ## 0.11.1 — 2026-12-23
 
 ### 修复（DSH 0.3 弹窗 UI）

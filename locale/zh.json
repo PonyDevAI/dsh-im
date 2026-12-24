@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "IM",
-    "description": "把 Telegram、飞书等即时通讯接到本机 DSH：在聊天里下任务、收回复、批工具、答问题。"
+    "title": "IM 频道",
+    "description": "把 Telegram、飞书、Lark、钉钉、企业微信、微信、QQ、Discord、Slack 接到本机 DSH：在聊天里下任务、收回复、批工具、答问题。在「设置 → IM 频道」管理账号。"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@ponydev/dsh-im",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "DSH Web 插件：把 Telegram / 飞书等即时通讯接到本机 DSH，在聊天里下任务、收回复、批工具、答问题",
   "keywords": [
     "dsh",
@@ -27,6 +27,7 @@
   "files": [
     "lib",
     "locale",
+    "icon.svg",
     "cordis.patch.yml",
     "docs/*.md",
     "README.md",
@@ -38,7 +39,9 @@
   ],
   "exports": {
     ".": "./lib/index.js",
-    "./client": "./lib/client.js"
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
   "engines": {
     "dsh": ">=0.2.1-rc.2 <0.4.0-0",

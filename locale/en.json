@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "IM",
-    "description": "Connect Telegram, Feishu and other IM apps to local DSH to send tasks, receive replies, approve tools and answer questions in chat."
+    "title": "IM channels",
+    "description": "Connects Telegram, Feishu, Lark, DingTalk, WeCom, WeChat, QQ, Discord, and Slack to local DSH: send tasks, get replies, approve tools, and answer questions in chat. Manage accounts in Settings → IM channels."
   }
 }
