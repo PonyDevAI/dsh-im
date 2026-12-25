@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.3 — 2026-12-25
+
+### 修复
+- **DSH 0.4 工作区兼容**：0.4 起 `Workspace.path` 移除，目录改由 `defaultEnvironmentId` 指向的 environment 提供（`workspaceRegistry.environments.mainDirectory(id)`）。`/workspaces`、`/workspace` 切换、设置页工作区下拉与会话挂载工作区（`attachWorkspace`）现在兼容 0.4 与旧版 `workspace.path` 两种形状。
+
+### 变更
+- `engines.dsh` 上界放宽为 `<0.5.0-0`（`>=0.2.1-rc.2 <0.5.0-0`），纳入 DSH 0.4 系列（按 0.4.0-alpha.1 升级指南与类型定义核对；静态模块检查通过）。
+
+### 测试
+- 冒烟 +2（0.4 environment 形状的工作区挂载、设置页 catalog），命令单测 +1（`/workspaces` 与 `/workspace` 的 0.4 形状）。
+
 ## 0.11.2 — 2026-12-24
 
 ### 变更

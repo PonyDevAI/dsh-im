@@ -14,6 +14,7 @@ import { splitSegments, randomSegmentDelay } from '../lib/engine/segments.js'
 import { assistantText, isInterimPreamble } from '../lib/engine/assistant-text.js'
 import { KeyedSerialQueue, MergeWindow } from '../lib/engine/queue.js'
 import { SessionStore, SessionRouter, createImSessionId, parseImSessionId, sessionKeyOf } from '../lib/engine/sessions.js'
+import { ChannelManager } from '../lib/manager.js'
 import { AccountsStore, accountIdOf, normalizeSettings } from '../lib/accounts.js'
 import { CredentialBridge } from '../lib/credentials.js'
 import { SeenStore } from '../lib/engine/seen.js'
@@ -153,6 +154,32 @@ await test('SessionStore：换绑保留历史', () => {
   store.upsert(key, { sessionId: createImSessionId('telegram_x', 'dm', 'u1'), accountId: 'telegram_x', kind: 'dm', chatId: 'u1', title: 'b', updatedAt: new Date().toISOString() })
   assert.notEqual(store.get(key).sessionId, first)
   assert.ok(store.data.history[`history:${first}`], '旧会话应进 history')
+})
+
+await test('工作区目录：DSH 0.4 environment 形状（attachWorkspace）', async () => {
+  const attached = []
+  const registry = {
+    list: () => [
+      { id: 'w1', title: 'A', defaultEnvironmentId: 'env-a', attachSession: async (id) => { attached.push(['w1', id]) } },
+      { id: 'w2', title: 'B', defaultEnvironmentId: 'env-b', attachSession: async (id) => { attached.push(['w2', id]) } },
+    ],
+    environments: { mainDirectory: (id) => (id === 'env-a' ? '/tmp/a' : '/tmp/b') },
+  }
+  const ctx = { get: (name) => (name === 'workspaceRegistry' ? registry : undefined) }
+  const router = new SessionRouter({ ctx, store: new SessionStore({ stateDir: join(root, 'ws-040') }), resolveConfig: () => ({}), log: () => {} })
+  assert.equal(await router.attachWorkspace('im:x', '/tmp/b'), true)
+  assert.deepEqual(attached, [['w2', 'im:x']])
+})
+
+await test('设置页 catalog：DSH 0.4 工作区目录', async () => {
+  const registry = {
+    list: () => [{ id: 'w1', title: 'A', defaultEnvironmentId: 'env-a' }],
+    environments: { mainDirectory: (id) => (id === 'env-a' ? '/tmp/a' : undefined) },
+  }
+  const ctx = { get: (name) => (name === 'workspaceRegistry' ? registry : undefined) }
+  const manager = new ChannelManager({ ctx, stateDir, accounts: null, credentials: null, router: null, engine: null, log: () => {} })
+  const data = await manager.catalog()
+  assert.deepEqual(data.workspaces, [{ path: '/tmp/a', title: 'A' }])
 })
 
 await test('AccountsStore：账号创建/稳定 id/白名单/待批准', () => {

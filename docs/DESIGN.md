@@ -814,7 +814,7 @@ im-connect 没有任何多租户/角色/配额概念：群聊 @ 即下任务（�
 
 | 项 | 约定 |
 |---|---|
-| `engines.dsh` | `>=0.2.1-rc.2 <0.4.0-0`（与当前安装态对齐；0.3.0-rc.4 已验证路由鉴权与槽位，事件/服务名变更仍需按宿主公告复核） |
+| `engines.dsh` | `>=0.2.1-rc.2 <0.5.0-0`（0.3.0-rc.4 已验证路由鉴权与槽位；0.4 起工作区目录改读 `environments.mainDirectory`，两种形状兼容；事件/服务名变更仍需按宿主公告复核） |
 | 版本门机制 | **声明一个 `engines.dsh` 就够**：宿主的 `evaluatePluginCompatibility()` 在有 `engines.dsh` 时只看它、忽略 peerDependencies；不满足时 profile 启动记 `SkippedBundle`、安装期抛 `incompatible-version`。不要学 im-connect 撒 7 条 `@deepseek-ai/dsh-*` peer（易漏包、易与 pnpm 解析纠缠） |
 | 启动自检 | 必需服务缺失（webServer/connection/agents/sessionController/事件）→ 插件不启动，日志 + 设置页横幅说明；管理面返回 503 并提示升级宿主 |
 | 可选服务 | `ctx.get(name)` 读取，缺失即关闭对应能力（媒体/补发/预设选择器） |

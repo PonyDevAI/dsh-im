@@ -9,7 +9,7 @@ import { ChatCommands, parseCommand } from '../lib/engine/commands.js'
 const SESSION_A = 'im:telegram_a:dm:111:100'
 const SESSION_B = 'im:telegram_a:dm:111:200'
 
-function makeHost ({ missing = [] } = {}) {
+function makeHost ({ missing = [], workspaceRegistry } = {}) {
   const calls = { selectModel: [], cancel: [], adopt: [], rotate: [], attach: [], renameSession: [], fork: [], setMuted: [], setDetached: [] }
   const services = {
     sessionController: {
@@ -31,7 +31,7 @@ function makeHost ({ missing = [] } = {}) {
       rename: async (request) => { calls.renameSession.push(request); return { title: request.title } },
       fork: async (request) => { calls.fork.push(request); return { sessionId: 'im:forked:1' } },
     },
-    workspaceRegistry: {
+    workspaceRegistry: workspaceRegistry || {
       list: () => [
         { path: '/tmp/a', title: 'A 工作区' },
         { path: '/tmp/b' },
@@ -145,6 +145,25 @@ test('/workspaces 列表与 /workspace 新建', async () => {
   assert.equal(host.calls.rotate[0].cwd, '/tmp/b')
   assert.match(out, /已在新工作区新建会话/)
   assert.match(await run(host, '/workspace /nope'), /找不到工作区/)
+})
+
+test('/workspaces 与 /workspace 兼容 DSH 0.4 的 environment 形状', async () => {
+  const dirs = { 'env-a': '/tmp/a', 'env-b': '/tmp/b' }
+  const workspaceRegistry = {
+    list: () => [
+      { id: 'w1', title: 'A 工作区', defaultEnvironmentId: 'env-a' },
+      { id: 'w2', defaultEnvironmentId: 'env-b' },
+    ],
+    environments: { mainDirectory: (id) => dirs[id] },
+  }
+  const host = makeHost({ workspaceRegistry })
+  const list = await run(host, '/workspaces')
+  assert.match(list, /A 工作区/)
+  assert.match(list, /\/tmp\/b/)
+  await run(host, '/workspace 2')
+  assert.equal(host.calls.rotate[0].cwd, '/tmp/b')
+  await run(host, '/workspace /tmp/a')
+  assert.equal(host.calls.rotate[1].cwd, '/tmp/a')
 })
 
 test('/models 列表与 /model 选择', async () => {

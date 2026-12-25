@@ -161,7 +161,7 @@ ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register(
   - 预发布版本参与 range 比较；空/非法 range 视为不满足。
 - 落地点：profile 启动时把不满足的 bundle 记为 `SkippedBundle`（插件不运行、配置保留）；`plugin-manager` 安装/升级期抛 `incompatible-version`。
 - 来源：`$PKG/dsh-app-boot/lib/types/plugin-compatibility.d.ts:18-26`、`dsh-app-boot/lib/types/profile.d.ts:79-84`、`$PKG/dsh-plugin-manager/lib/index.js:1759/2041/2286`。
-- **本插件结论**：只声明一个 `engines.dsh = ">=0.2.1-rc.2 <0.4.0-0"`，不撒 7 条 peer；运行时仍保留能力探测（缺服务 → 503/横幅），因为版本门只挡安装/启动，挡不住能力漂移。
+- **本插件结论**：只声明一个 `engines.dsh = ">=0.2.1-rc.2 <0.5.0-0"`，不撒 7 条 peer；运行时仍保留能力探测（缺服务 → 503/横幅），因为版本门只挡安装/启动，挡不住能力漂移。
 
 ---
 
